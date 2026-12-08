@@ -119,37 +119,40 @@ def manual(cfg):
     run_one(account, cfg)
 
 
-def _mail_accounts(count, provider, proxy):
-    accounts = []
-    for index in range(count):
-        box = tempmail.create(provider)
-        print(f"  [{index + 1}/{count}] inbox {box['email']} via {box['provider']}")
-        accounts.append(
-            {
-                "email": box["email"],
-                "password": "",
-                "proxy": proxy,
-                "mailbox": box,
-            }
-        )
-    return accounts
-
-
 def auto_mail(cfg):
-    print("\nautomatic signup · disposable email")
-    count = ask_int("how many accounts [1]: ", 1)
+    print("\nautomatic signup · disposable email · sequential")
+    target = ask_int("target accounts [1]: ", 1, 1, 500)
     print("  provider: 1 auto  2 mail.tm  3 inboxes.com  4 guerrillamail")
     pick = ask("choose [1]: ", "1")
     provider = {"1": "auto", "2": "mail.tm", "3": "inboxes.com", "4": "guerrillamail"}.get(pick, "auto")
     proxy = ask("proxy for all (blank = none): ")
     cfg.setdefault("otp", {})["mode"] = "tempmail"
-    cfg["concurrency"] = min(count, int(cfg.get("concurrency", 4)) or 1)
-    print()
-    accounts = _mail_accounts(count, provider, proxy)
-    out = run_all(accounts, cfg)
-    rows = Path(out).read_text(encoding="utf-8").strip().splitlines()[-count:]
-    for row in rows:
-        show(json.loads(row))
+    cfg["concurrency"] = 1
+    limit = max(target * 3, target + 10)
+    made = 0
+    attempt = 0
+    print(f"  target {target}, one account at a time\n")
+    while made < target and attempt < limit:
+        attempt += 1
+        try:
+            box = tempmail.create(provider)
+        except Exception as exc:
+            print(f"  [{attempt}] inbox failed: {type(exc).__name__}: {exc}")
+            continue
+        print(f"  [{attempt}] create {made + 1}/{target} · {box['email']} via {box['provider']}")
+        account = {
+            "email": box["email"],
+            "password": "",
+            "proxy": proxy,
+            "mailbox": box,
+        }
+        rec = run_one(account, cfg)
+        if rec.get("status") == "created" and rec.get("uid"):
+            made += 1
+            print(f"  progress {made}/{target} · uid {rec['uid']}")
+        else:
+            print(f"  miss · {rec.get('status')} · next")
+    print(f"\n  finished {made}/{target} after {attempt} attempts")
 
 
 def auto_phone(cfg):

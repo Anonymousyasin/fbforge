@@ -76,9 +76,10 @@ checked against its own UID first; only live accounts are written to
 unconfirmed accounts are skipped.
 
 Manual mode asks for an email or phone, an optional password and proxy, then runs
-the signup with either a pasted OTP or an IMAP inbox. Automatic mode creates a
-disposable inbox, generates the password, fills the form, reads the OTP from the
-inbox, and prints the account as soon as it lands.
+the signup with either a pasted OTP or an IMAP inbox. Automatic mode asks for a
+target count, then creates one disposable inbox and one account at a time until
+the target is reached. It never runs the target batch in parallel; each success
+counts toward the target and failures are retried automatically.
 
 ## cli
 
@@ -177,7 +178,7 @@ limited and often already registered.
 
 | key | default | purpose |
 | --- | --- | --- |
-| `concurrency` | `4` | parallel browser sessions |
+| `concurrency` | `4` | parallel CLI `run` sessions; automatic menu is always sequential |
 | `headless` | `true` | run without a display |
 | `fast` | `true` | `page_load_strategy = none` |
 | `poll_interval` | `0.12` | state probe interval in seconds |
