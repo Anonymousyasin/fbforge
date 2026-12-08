@@ -54,6 +54,5 @@
   "screenshots": false,
   "otp_attempts": 2,
   "xlsx": false,
-  "xlsx_path": "exports/accounts.xlsx",
-  "live_check_timeout": 9
+  "xlsx_path": "exports/accounts.xlsx"
 }
