@@ -145,6 +145,10 @@ def main():
     template.add_argument("path", nargs="?", default="accounts.jsonl")
     template.add_argument("-n", "--count", type=int, default=5)
 
+    backfill = sub.add_parser("backfill", help="import already created accounts into xlsx")
+    backfill.add_argument("-c", "--config", default="config.json")
+    backfill.add_argument("--target")
+
     create = sub.add_parser("create", help="create one account fast, headless, OTP prompt")
     create.add_argument("-c", "--config", default="config.json")
     create.add_argument("--headed", action="store_true")
@@ -166,6 +170,12 @@ def main():
         return
 
     cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
+    if args.cmd == "backfill":
+        from .backfill import run as backfill_run
+
+        result = backfill_run(args.target or cfg.get("xlsx_path", "exports/accounts.xlsx"))
+        print(json.dumps(result))
+        return
     if args.cmd == "create":
         interactive_create(cfg, args)
         return

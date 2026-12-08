@@ -130,6 +130,16 @@ UIDs are ignored. The final columns are exactly:
 uid | pass | cookies
 ```
 
+`settings -> 5` rebuilds the sheet from accounts already on disk. It scans
+`exports/accounts.jsonl`, `results.jsonl` and `profiles/*.cookies.json`, pulls
+`c_user` out of every cookie set, rebuilds the header when an old record has no
+cookie string, and appends only UIDs missing from the workbook. Same job from
+the CLI:
+
+```bash
+python3 -m fbforge backfill
+```
+
 ## fingerprints
 
 Each account is bound to a deterministic persona generated from its email or

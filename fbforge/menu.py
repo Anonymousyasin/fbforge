@@ -191,6 +191,7 @@ def settings(cfg):
     print("  2  change concurrency")
     print("  3  change entrypoints")
     print("  4  toggle xlsx save")
+    print("  5  rebuild xlsx from existing accounts")
     pick = ask("choose (blank = back): ")
     if pick == "1":
         cfg["headless"] = not bool(cfg.get("headless"))
@@ -204,7 +205,15 @@ def settings(cfg):
         cfg["xlsx"] = not bool(cfg.get("xlsx", False))
         cfg.setdefault("xlsx_path", "exports/accounts.xlsx")
         print(f"  xlsx save -> {cfg['xlsx']}")
-        print("  only live accounts are written: uid - pass - cookies")
+        print("  created accounts are written: uid - pass - cookies")
+    elif pick == "5":
+        from .backfill import run as backfill_run
+
+        result = backfill_run(cfg.get("xlsx_path", "exports/accounts.xlsx"))
+        print(
+            f"  imported {result['added']} · already there {result['skipped']} "
+            f"· total {result['rows']} rows"
+        )
     if pick in ("1", "2", "3", "4"):
         Path("config.json").write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
         print("  saved to config.json")
