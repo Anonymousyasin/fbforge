@@ -119,40 +119,54 @@ def manual(cfg):
     run_one(account, cfg)
 
 
-def auto_mail(cfg):
-    print("\nautomatic signup · disposable email · sequential")
-    target = ask_int("target accounts [1]: ", 1, 1, 500)
-    print("  provider: 1 auto  2 mail.tm  3 inboxes.com  4 guerrillamail")
-    pick = ask("choose [1]: ", "1")
-    provider = {"1": "auto", "2": "mail.tm", "3": "inboxes.com", "4": "guerrillamail"}.get(pick, "auto")
-    proxy = ask("proxy for all (blank = none): ")
-    cfg.setdefault("otp", {})["mode"] = "tempmail"
-    cfg["concurrency"] = 1
+def _signup_batch(cfg, provider, target, label):
     limit = max(target * 3, target + 10)
     made = 0
     attempt = 0
-    print(f"  target {target}, one account at a time\n")
     while made < target and attempt < limit:
         attempt += 1
         try:
             box = tempmail.create(provider)
         except Exception as exc:
-            print(f"  [{attempt}] inbox failed: {type(exc).__name__}: {exc}")
+            print(f"  [{label} {attempt}] inbox failed: {type(exc).__name__}: {exc}")
             continue
-        print(f"  [{attempt}] create {made + 1}/{target} · {box['email']} via {box['provider']}")
+        print(f"  [{label} {attempt}] create {made + 1}/{target} · {box['email']} via {box['provider']}")
         account = {
             "email": box["email"],
             "password": "",
-            "proxy": proxy,
+            "proxy": "",
             "mailbox": box,
         }
         rec = run_one(account, cfg)
         if rec.get("status") == "created" and rec.get("uid"):
             made += 1
-            print(f"  progress {made}/{target} · uid {rec['uid']}")
+            print(f"  progress {label} {made}/{target} · uid {rec['uid']}")
         else:
             print(f"  miss · {rec.get('status')} · next")
-    print(f"\n  finished {made}/{target} after {attempt} attempts")
+    return made, attempt
+
+
+def auto_mail(cfg):
+    print("\nautomatic signup · disposable email · sequential")
+    target = ask_int("accounts per loop [1]: ", 1, 1, 500)
+    loops = ask_int("loops [1]: ", 1, 1, 100)
+    print("  provider: 1 auto  2 mail.tm  3 inboxes.com  4 guerrillamail")
+    pick = ask("choose [1]: ", "1")
+    provider = {"1": "auto", "2": "mail.tm", "3": "inboxes.com", "4": "guerrillamail"}.get(pick, "auto")
+    cfg.setdefault("otp", {})["mode"] = "tempmail"
+    cfg["concurrency"] = 1
+    total_made = 0
+    total_attempts = 0
+    print(f"  {loops} loop(s) × {target} account(s), one at a time\n")
+    for index in range(1, loops + 1):
+        print(f"  loop {index}/{loops}")
+        made, attempt = _signup_batch(cfg, provider, target, f"{index}")
+        total_made += made
+        total_attempts += attempt
+        print(f"  loop {index} done · {made}/{target} created · attempts {attempt}\n")
+        if made < target:
+            print("  loop hit the attempt cap, moving on")
+    print(f"  finished {total_made}/{loops * target} across {loops} loop(s) · attempts {total_attempts}")
 
 
 def auto_phone(cfg):

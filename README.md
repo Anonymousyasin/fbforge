@@ -75,10 +75,12 @@ Settings includes a `xlsx save` toggle. When on, every account that reaches
 `uid | pass | cookies`. No extra profile request, no live check delay.
 
 Manual mode asks for an email or phone, an optional password and proxy, then runs
-the signup with either a pasted OTP or an IMAP inbox. Automatic mode asks for a
-target count, then creates one disposable inbox and one account at a time until
-the target is reached. It never runs the target batch in parallel; each success
-counts toward the target and failures are retried automatically.
+the signup with either a pasted OTP or an IMAP inbox. Automatic mode asks for two
+numbers: accounts per loop and how many loops. Each loop creates one disposable
+inbox and one account at a time until that loop's target is reached or its attempt
+cap is hit, then the next loop starts. No proxy prompt. It never runs a batch in
+parallel; each success counts toward the target and failures are retried
+automatically.
 
 ## cli
 
