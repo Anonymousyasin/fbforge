@@ -3,7 +3,7 @@ import json
 import shutil
 from pathlib import Path
 
-from . import freephone, tempmail
+from . import freephone, tempmail, xlsx
 from .runner import run_all
 
 BANNER = r"""
@@ -175,14 +175,19 @@ def settings(cfg):
     print(f"  entrypoints  {', '.join(cfg.get('entrypoints') or [])}")
     print(f"  otp mode     {(cfg.get('otp') or {}).get('mode')}")
     print(f"  export       {cfg.get('exports')}")
+    print(f"  xlsx save    {cfg.get('xlsx', False)}")
+    print(f"  xlsx path    {cfg.get('xlsx_path', 'exports/accounts.xlsx')}")
     print(f"  personas     {cfg.get('fingerprint_store')}")
     for path in ("exports/accounts.jsonl", "results.jsonl"):
         target = Path(path)
         total = len(target.read_text(encoding="utf-8").splitlines()) if target.exists() else 0
         print(f"  {path:<22} {total} records")
+    xlsx_total = xlsx.count(cfg.get("xlsx_path", "exports/accounts.xlsx"))
+    print(f"  xlsx accounts          {xlsx_total} rows")
     print("\n  1  toggle headless")
     print("  2  change concurrency")
     print("  3  change entrypoints")
+    print("  4  toggle xlsx save")
     pick = ask("choose (blank = back): ")
     if pick == "1":
         cfg["headless"] = not bool(cfg.get("headless"))
@@ -192,7 +197,12 @@ def settings(cfg):
     elif pick == "3":
         raw = ask("entrypoints (comma separated) [www,mbasic]: ", ",".join(cfg.get("entrypoints") or []))
         cfg["entrypoints"] = [part.strip() for part in raw.split(",") if part.strip()]
-    if pick in ("1", "2", "3"):
+    elif pick == "4":
+        cfg["xlsx"] = not bool(cfg.get("xlsx", False))
+        cfg.setdefault("xlsx_path", "exports/accounts.xlsx")
+        print(f"  xlsx save -> {cfg['xlsx']}")
+        print("  only live accounts are written: uid - pass - cookies")
+    if pick in ("1", "2", "3", "4"):
         Path("config.json").write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
         print("  saved to config.json")
 

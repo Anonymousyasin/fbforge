@@ -5,6 +5,8 @@ import random
 import re
 import threading
 import time
+import urllib.error
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -21,6 +23,7 @@ from .captcha import CapSolver, inject_token
 from .fingerprint import build_fingerprint, summary as fingerprint_summary
 from .identity import build_profile
 from .otp import build_otp
+from .xlsx import append_account as xlsx_append
 from .stealth import (
     BULK_FILL_JS,
     CHECKPOINT_JS,
@@ -615,6 +618,95 @@ def save_shot(driver, cfg, rec):
         pass
 
 
+def _http_live(uid, cookies, timeout=8.0):
+    ua = (
+        "Mozilla/5.0 (Linux; U; Android 2.2; en-us; Nexus One Build/FRF91) "
+        "AppleWebKit/533.1 (KHTML, like Gecko) Version/4.0 Mobile Safari/533.1"
+    )
+    header = "; ".join(
+        f"{cookie.get('name')}={cookie.get('value')}"
+        for cookie in cookies
+        if cookie.get("name") and cookie.get("value")
+    )
+    request = urllib.request.Request(
+        f"https://mbasic.facebook.com/{uid}",
+        headers={
+            "User-Agent": ua,
+            "Cookie": header,
+            "Accept": "text/html,application/xhtml+xml",
+            "Accept-Language": "en-US,en;q=0.9",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=max(3.0, float(timeout))) as response:
+        final = (response.geturl() or "").lower()
+        body = response.read(400000).decode("utf-8", "ignore").lower()
+    if any(mark in final for mark in ("confirmemail", "checkpoint", "login", "recover")):
+        return False
+    if any(
+        mark in body
+        for mark in (
+            "this content isn't available",
+            "content isn't available right now",
+            "account has been disabled",
+            "you're temporarily blocked",
+            "we suspended your account",
+        )
+    ):
+        return False
+    if "/p/" in final or f"profile.php?id={uid}" in final:
+        return True
+    return None
+
+
+def account_live(driver, uid, timeout=9.0):
+    uid = str(uid or "").strip()
+    if not driver or not uid:
+        return False
+    try:
+        cookies = driver.get_cookies()
+    except WebDriverException:
+        cookies = []
+    if cookies:
+        try:
+            verdict = _http_live(uid, cookies, timeout)
+            if verdict is not None:
+                return verdict
+        except Exception:
+            pass
+    deadline = time.time() + max(2.0, float(timeout))
+    try:
+        driver.get(f"https://www.facebook.com/profile.php?id={uid}")
+    except WebDriverException:
+        return False
+    dead_url = ("checkpoint", "login", "confirmemail", "recover", "help/contact")
+    dead_text = (
+        "this content isn't available",
+        "content isn't available right now",
+        "account has been disabled",
+        "you're temporarily blocked",
+        "confirm your email",
+        "we suspended your account",
+    )
+    live_text = ("add friend", "message", "followers", "photos", "about")
+    while time.time() < deadline:
+        try:
+            url = (driver.current_url or "").lower()
+            if any(mark in url for mark in dead_url):
+                return False
+            body = driver.execute_script(
+                "return document.body ? document.body.innerText : ''"
+            ) or ""
+            low = body.lower()
+            if any(mark in low for mark in dead_text):
+                return False
+            if any(mark in low for mark in live_text):
+                return True
+        except WebDriverException:
+            pass
+        time.sleep(0.35)
+    return _has_session(driver)
+
+
 def _finalize(driver, cfg, rec, identity, lock, sink):
     cookies = driver.get_cookies()
     uid = ""
@@ -640,6 +732,20 @@ def _finalize(driver, cfg, rec, identity, lock, sink):
             pass
     if uid:
         rec["export"] = export_account(cfg, rec, cookies, lock)
+    if cfg.get("xlsx") and uid:
+        try:
+            live = account_live(driver, uid, cfg.get("live_check_timeout", 9))
+        except Exception:
+            live = False
+        rec["live"] = "active" if live else "banned"
+        if live:
+            target = cfg.get("xlsx_path", "exports/accounts.xlsx")
+            if xlsx_append(target, uid, rec.get("password"), header):
+                rec["xlsx"] = target
+            else:
+                rec["xlsx"] = "duplicate"
+        else:
+            rec["xlsx"] = "skipped_not_live"
     return rec
 
 

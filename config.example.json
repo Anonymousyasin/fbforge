@@ -52,5 +52,8 @@
   "profiles_dir": "profiles",
   "exports": "exports/accounts.jsonl",
   "screenshots": false,
-  "otp_attempts": 2
+  "otp_attempts": 2,
+  "xlsx": false,
+  "xlsx_path": "exports/accounts.xlsx",
+  "live_check_timeout": 9
 }

@@ -70,6 +70,11 @@ python3 -m fbforge
 0  exit
 ```
 
+Settings includes a `xlsx save` toggle. When on, every created account is
+checked against its own UID first; only live accounts are written to
+`exports/accounts.xlsx` as `uid | pass | cookies`. Banned, checkpointed or
+unconfirmed accounts are skipped.
+
 Manual mode asks for an email or phone, an optional password and proxy, then runs
 the signup with either a pasted OTP or an IMAP inbox. Automatic mode creates a
 disposable inbox, generates the password, fills the form, reads the OTP from the
@@ -108,8 +113,29 @@ Files:
 | `profiles/<account>.cookies.json` | full cookie list as JSON |
 | `profiles/<account>.cookie.txt` | one-line cookie header |
 | `exports/accounts.jsonl` | one JSON record per created account |
+| `exports/accounts.xlsx` | `uid`, `pass`, `cookies` rows, live accounts only |
 | `results.jsonl` | every run, including failures |
 | `state/fingerprints.json` | fingerprint ledger and account bindings |
+
+The xlsx file is a real workbook written without extra dependencies. It is only
+touched when `xlsx` is enabled in settings or `config.json`.
+
+## xlsx save
+
+`settings -> 4` toggles the workbook. The runner reads `c_user`, requests the
+profile from the mobile endpoint with that account's cookies, and treats these
+as dead:
+
+- redirects to `confirmemail`, `checkpoint`, `login` or `recover`
+- `This content isn't available right now`
+- disabled, suspended or temporarily blocked pages
+
+Only a live verdict appends a row. Duplicate UIDs are ignored. The final
+columns are exactly:
+
+```
+uid | pass | cookies
+```
 
 ## fingerprints
 
@@ -162,6 +188,9 @@ limited and often already registered.
 | `proxies` | `[]` | proxy pool |
 | `fingerprint_store` | `state/fingerprints.json` | persona ledger |
 | `screenshots` | `false` | save failure screenshots |
+| `xlsx` | `false` | write live accounts to the workbook |
+| `xlsx_path` | `exports/accounts.xlsx` | workbook location |
+| `live_check_timeout` | `9` | per-account live check budget |
 | `otp_attempts` | `2` | retries for a rejected code |
 
 ## project layout
@@ -178,6 +207,7 @@ fbforge/
   otp.py          manual, imap, http, tempmail, freesms
   tempmail.py     disposable inbox providers
   freephone.py    public sms number provider
+  xlsx.py         dependency-free xlsx writer and live-only ledger
   captcha.py      capsolver client
   config.json     runtime configuration
 ```
