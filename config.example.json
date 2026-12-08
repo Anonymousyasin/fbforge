@@ -1,0 +1,56 @@
+{
+  "entrypoints": [
+    "www",
+    "mbasic"
+  ],
+  "concurrency": 4,
+  "headless": true,
+  "fast": true,
+  "page_load_timeout": 30,
+  "state_timeout": 25,
+  "form_timeout": 12,
+  "poll_interval": 0.12,
+  "chrome_binary": "",
+  "chromedriver": "",
+  "timezone": "America/New_York",
+  "randomize_timezone": true,
+  "proxies": [],
+  "block_assets": false,
+  "success_url_contains": "facebook.com",
+  "fingerprint_store": "state/fingerprints.json",
+  "resolve_username": false,
+  "otp": {
+    "mode": "manual",
+    "imap": {
+      "host": "imap.gmail.com",
+      "port": 993,
+      "user": "",
+      "password": "",
+      "sender_filter": "facebook",
+      "timeout": 240,
+      "poll_interval": 1.5
+    },
+    "http": {
+      "url": "http://127.0.0.1:8080/otp?account={account}",
+      "timeout": 240,
+      "poll_interval": 1.5
+    },
+    "tempmail": {
+      "sender_filter": "facebook",
+      "timeout": 240
+    },
+    "freesms": {
+      "timeout": 300
+    }
+  },
+  "captcha": {
+    "api_key": "",
+    "type": "ReCaptchaV2TaskProxyLess",
+    "timeout": 180
+  },
+  "output": "results.jsonl",
+  "profiles_dir": "profiles",
+  "exports": "exports/accounts.jsonl",
+  "screenshots": false,
+  "otp_attempts": 2
+}

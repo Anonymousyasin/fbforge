@@ -1,0 +1,2 @@
+# fbforge/requirements.txt
+selenium>=4.25.0

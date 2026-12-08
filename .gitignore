@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+*.log
+config.json
+accounts.jsonl
+results.jsonl
+exports/
+profiles/
+state/
+x11.sh
+.DS_Store
