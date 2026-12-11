@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -uo pipefail
 
 REPO="Anonymousyasin/fbforge"
 BRANCH="main"
@@ -13,17 +13,33 @@ fi
 say() { printf '\033[1;36m[fbforge]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[fbforge]\033[0m %s\n' "$*"; }
 
+if ! command -v python3 >/dev/null 2>&1; then
+  if command -v pkg >/dev/null 2>&1; then
+    say "installing python"
+    pkg install -y python || warn "python install failed"
+  elif command -v apt-get >/dev/null 2>&1; then
+    SUDO=""
+    [ "$(id -u)" -ne 0 ] && SUDO="sudo"
+    $SUDO apt-get update -qq || true
+    $SUDO apt-get install -y -qq python3 python3-pip || warn "python install failed"
+  fi
+fi
+if ! command -v python3 >/dev/null 2>&1; then
+  warn "python3 is required but was not found"
+fi
+
 if command -v pkg >/dev/null 2>&1; then
-  say "termux detected, installing python and chromium"
-  pkg install -y python chromium >/dev/null
-  pkg install -y chromium-chromedriver >/dev/null 2>&1 || warn "chromium-chromedriver package unavailable, using bundled driver if present"
+  say "termux detected, installing chromium (best effort)"
+  pkg install -y chromium >/dev/null 2>&1 || warn "chromium package failed; install it manually"
+  pkg install -y chromium-chromedriver >/dev/null 2>&1 || warn "chromium-chromedriver unavailable, using bundled driver if present"
 elif command -v apt-get >/dev/null 2>&1; then
-  say "debian detected, installing chromium and driver"
+  say "debian detected, installing chromium and driver (best effort)"
   SUDO=""
   [ "$(id -u)" -ne 0 ] && SUDO="sudo"
-  $SUDO apt-get update -qq
-  $SUDO apt-get install -y -qq python3 python3-pip chromium chromium-driver >/dev/null 2>&1 || \
-    warn "install chromium and chromedriver manually"
+  $SUDO apt-get update -qq || true
+  $SUDO apt-get install -y -qq python3 python3-pip >/dev/null 2>&1 || warn "python packages failed"
+  $SUDO apt-get install -y -qq chromium chromium-driver >/dev/null 2>&1 || \
+    warn "chromium install failed; install a browser and driver manually"
 else
   warn "unknown package manager, checking for an existing browser"
 fi
@@ -44,13 +60,20 @@ if [ -n "$LOCAL_DIR" ] && [ -f "$LOCAL_DIR/fbforge/__init__.py" ]; then
 else
   say "downloading $REPO"
   mkdir -p "$TARGET"
-  curl -fsSL "https://github.com/$REPO/archive/refs/heads/$BRANCH.tar.gz" \
-    | tar -xz -C "$TARGET" --strip-components=1
+  ARCHIVE_URL="https://github.com/$REPO/archive/refs/heads/$BRANCH.tar.gz"
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL "$ARCHIVE_URL" | tar -xz -C "$TARGET" --strip-components=1
+  elif command -v wget >/dev/null 2>&1; then
+    wget -qO- "$ARCHIVE_URL" | tar -xz -C "$TARGET" --strip-components=1
+  else
+    warn "need curl or wget to download the repo"
+    exit 1
+  fi
 fi
 
-cd "$TARGET"
+cd "$TARGET" || exit 1
 python3 -m pip install --quiet --upgrade pip >/dev/null 2>&1 || true
-python3 -m pip install --quiet -r requirements.txt
+python3 -m pip install --quiet -r requirements.txt || warn "some python packages failed to install"
 
 if [ ! -f config.json ] && [ -f config.example.json ]; then
   cp config.example.json config.json
@@ -58,7 +81,7 @@ if [ ! -f config.json ] && [ -f config.example.json ]; then
 fi
 
 mkdir -p state profiles exports
-python3 -m compileall -q fbforge
+python3 -m compileall -q fbforge || warn "compile check reported issues"
 
 say "ready"
 say "run: cd $TARGET && python3 -m fbforge"
