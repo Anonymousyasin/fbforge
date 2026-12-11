@@ -23,8 +23,9 @@ STEALTH_TEMPLATE = r"""
     });
   } catch (e) {}
   const hide = (obj, prop, value) => {
+    const getter = mark(function () { return value; }, 'get ' + prop);
     try {
-      Object.defineProperty(obj, prop, { get: () => value, configurable: true });
+      Object.defineProperty(obj, prop, { get: getter, configurable: true });
     } catch (e) {
       try { obj[prop] = value; } catch (e2) {}
     }

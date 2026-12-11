@@ -1,0 +1,276 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- fbforge/android/app/src/main/res/layout/activity_main.xml -->
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/paper"
+    android:fitsSystemWindows="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="20dp"
+        android:paddingEnd="20dp"
+        android:paddingTop="18dp"
+        android:paddingBottom="28dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/app_name"
+            android:textColor="@color/ink"
+            android:textSize="26sp"
+            android:fontFamily="sans-serif-medium"
+            android:letterSpacing="0.02" />
+
+        <TextView
+            android:id="@+id/status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="bot stopped"
+            android:textColor="@color/muted"
+            android:textSize="13sp" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="14dp"
+            android:background="@color/line" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="14dp">
+
+            <Button
+                android:id="@+id/startBot"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/start_bot"
+                android:backgroundTint="@color/moss"
+                android:textColor="@color/bone" />
+
+            <Button
+                android:id="@+id/stopBot"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="10dp"
+                android:text="@string/stop_bot"
+                android:backgroundTint="@color/clay"
+                android:textColor="@color/bone" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:text="config"
+            android:textColor="@color/clay"
+            android:textSize="13sp"
+            android:fontFamily="sans-serif-medium" />
+
+        <EditText
+            android:id="@+id/tokenInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:hint="@string/token_hint"
+            android:textColorHint="@color/muted"
+            android:textColor="@color/ink"
+            android:textSize="13sp"
+            android:fontFamily="monospace"
+            android:background="@color/bone"
+            android:padding="12dp"
+            android:inputType="textNoSuggestions"
+            android:importantForAutofill="no" />
+
+        <EditText
+            android:id="@+id/passwordInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:hint="@string/password_hint"
+            android:textColorHint="@color/muted"
+            android:textColor="@color/ink"
+            android:textSize="13sp"
+            android:fontFamily="monospace"
+            android:background="@color/bone"
+            android:padding="12dp"
+            android:inputType="textNoSuggestions"
+            android:importantForAutofill="no" />
+
+        <Button
+            android:id="@+id/saveConfig"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="@string/save_config"
+            android:backgroundTint="@color/clay"
+            android:textColor="@color/bone" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="16dp"
+            android:background="@color/line" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="totp"
+            android:textColor="@color/clay"
+            android:textSize="13sp"
+            android:fontFamily="sans-serif-medium" />
+
+        <EditText
+            android:id="@+id/totpInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:hint="@string/totp_hint"
+            android:textColorHint="@color/muted"
+            android:textColor="@color/ink"
+            android:textSize="13sp"
+            android:fontFamily="monospace"
+            android:background="@color/bone"
+            android:padding="12dp"
+            android:inputType="textNoSuggestions"
+            android:importantForAutofill="no" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="8dp">
+
+            <Button
+                android:id="@+id/totpButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/totp_button"
+                android:backgroundTint="@color/moss"
+                android:textColor="@color/bone" />
+
+            <Button
+                android:id="@+id/accountsButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="10dp"
+                android:text="@string/accounts_button"
+                android:backgroundTint="@color/moss"
+                android:textColor="@color/bone" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/toolOutput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:textColor="@color/ink"
+            android:textSize="13sp"
+            android:fontFamily="monospace"
+            android:textIsSelectable="true" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="16dp"
+            android:background="@color/line" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="workbook"
+            android:textColor="@color/clay"
+            android:textSize="13sp"
+            android:fontFamily="sans-serif-medium" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="6dp">
+
+            <Button
+                android:id="@+id/exportButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/export_button"
+                android:backgroundTint="@color/clay"
+                android:textColor="@color/bone" />
+
+            <Button
+                android:id="@+id/backfillButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="10dp"
+                android:text="@string/backfill_button"
+                android:backgroundTint="@color/clay"
+                android:textColor="@color/bone" />
+        </LinearLayout>
+
+        <EditText
+            android:id="@+id/mergeInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:hint="@string/merge_hint"
+            android:textColorHint="@color/muted"
+            android:textColor="@color/ink"
+            android:textSize="13sp"
+            android:fontFamily="monospace"
+            android:background="@color/bone"
+            android:padding="12dp"
+            android:inputType="textNoSuggestions"
+            android:importantForAutofill="no" />
+
+        <Button
+            android:id="@+id/mergeButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="@string/merge_button"
+            android:backgroundTint="@color/moss"
+            android:textColor="@color/bone" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="16dp"
+            android:background="@color/line" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="@string/console"
+            android:textColor="@color/clay"
+            android:textSize="13sp"
+            android:fontFamily="sans-serif-medium" />
+
+        <TextView
+            android:id="@+id/console"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:minLines="6"
+            android:textColor="@color/muted"
+            android:textSize="11sp"
+            android:fontFamily="monospace"
+            android:background="@color/bone"
+            android:padding="12dp"
+            android:textIsSelectable="true" />
+
+    </LinearLayout>
+</ScrollView>

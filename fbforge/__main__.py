@@ -21,7 +21,15 @@ def load_accounts(path):
 
 def write_template(path, count):
     rows = [
-        {"email": "", "phone": "", "password": "", "imap_password": "", "proxy": "", "persona_seed": ""}
+        {
+            "email": "",
+            "phone": "",
+            "password": "",
+            "imap_password": "",
+            "twofa_secret": "",
+            "proxy": "",
+            "persona_seed": "",
+        }
         for _ in range(count)
     ]
     Path(path).write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
@@ -52,11 +60,12 @@ def apply_otp_args(cfg, args):
 
 
 def add_otp_args(parser):
-    parser.add_argument("--otp-mode", choices=["manual", "imap", "http"])
+    parser.add_argument("--otp-mode", choices=["manual", "imap", "http", "tempmail", "freesms", "totp"])
     parser.add_argument("--imap-user")
     parser.add_argument("--imap-password")
     parser.add_argument("--imap-host")
     parser.add_argument("--imap-port", type=int)
+    parser.add_argument("--twofa-secret", help="base32 totp secret for --otp-mode totp")
 
 
 def print_account(rec):
@@ -72,6 +81,12 @@ def print_account(rec):
         print(f"url:      {rec['url']}")
     if rec.get("username"):
         print(f"username: {rec['username']}")
+    if rec.get("twofa_secret"):
+        print(f"2fa:      {rec['twofa_secret']}")
+    if rec.get("twofa_code"):
+        print(f"2fa code: {rec['twofa_code']}")
+    if rec.get("twofa_uri"):
+        print(f"2fa uri:  {rec['twofa_uri']}")
     if rec.get("cookie_header"):
         print(f"cookie:   {rec['cookie_header']}")
     if rec.get("cookies"):
@@ -106,6 +121,7 @@ def interactive_create(cfg, args):
         "phone": phone,
         "password": password,
         "proxy": proxy,
+        "twofa_secret": getattr(args, "twofa_secret", "") or "",
     }
     print(f"[fbforge] contact: {contact}")
     mode = (cfg.get("otp") or {}).get("mode", "manual")
@@ -120,6 +136,42 @@ def interactive_create(cfg, args):
     print(f"results -> {out}")
     print_account(rec)
     return out
+
+
+def totp_command(args):
+    from . import totp as engine
+
+    if args.selftest:
+        engine.selftest()
+        print("totp selftest: ok")
+        return
+
+    secret = (args.secret or "").strip()
+    record = {}
+    if args.account:
+        record = engine.SecretStore(args.store).find(uid=args.account, email=args.account) or {}
+        secret = secret or record.get("secret", "")
+        if not secret:
+            print(f"no stored 2fa secret for {args.account}")
+            return
+    if args.uri:
+        parsed = engine.parse_otpauth(args.uri)
+        secret = secret or parsed["secret"]
+        record = {**parsed, **record}
+    if not secret:
+        secret = engine.generate_secret()
+        print(f"secret:   {secret}")
+        print(f"uri:      {engine.build_otpauth(secret, args.account or 'account')}")
+    digits = int(args.digits or record.get("digits") or 6)
+    period = int(args.period or record.get("period") or 30)
+    algorithm = (args.algorithm or record.get("algorithm") or "SHA1").upper()
+    info = engine.code_info(secret, period=period, digits=digits, algorithm=algorithm)
+    if args.json:
+        print(json.dumps({"secret": secret, **info}))
+        return
+    print(f"code:     {info['code']}")
+    print(f"period:   {info['period']}s  remaining {info['remaining']}s")
+    print(f"secret:   {secret}")
 
 
 def main():
@@ -149,6 +201,25 @@ def main():
     backfill.add_argument("-c", "--config", default="config.json")
     backfill.add_argument("--target")
 
+    telegram = sub.add_parser("telegram", help="control fbforge from a telegram bot")
+    telegram.add_argument("-c", "--config", default="config.json")
+
+    merge = sub.add_parser("merge", help="merge xlsx files into one workbook")
+    merge.add_argument("target")
+    merge.add_argument("sources", nargs="+")
+    merge.add_argument("--keep-duplicates", action="store_true")
+
+    totp = sub.add_parser("totp", help="generate or inspect totp 2fa codes")
+    totp.add_argument("secret", nargs="?")
+    totp.add_argument("--uri")
+    totp.add_argument("--account")
+    totp.add_argument("--store", default="state/2fa.json")
+    totp.add_argument("--digits", type=int)
+    totp.add_argument("--period", type=int)
+    totp.add_argument("--algorithm", choices=["SHA1", "SHA256", "SHA512"])
+    totp.add_argument("--json", action="store_true")
+    totp.add_argument("--selftest", action="store_true")
+
     create = sub.add_parser("create", help="create one account fast, headless, OTP prompt")
     create.add_argument("-c", "--config", default="config.json")
     create.add_argument("--headed", action="store_true")
@@ -169,7 +240,23 @@ def main():
         print(args.path)
         return
 
+    if args.cmd == "totp":
+        totp_command(args)
+        return
+
+    if args.cmd == "merge":
+        from .xlsx import merge as xlsx_merge
+
+        result = xlsx_merge(args.target, args.sources, dedupe=not args.keep_duplicates)
+        print(json.dumps(result))
+        return
+
     cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
+    if args.cmd == "telegram":
+        from .telegram import run as telegram_run
+
+        telegram_run(cfg, args.config)
+        return
     if args.cmd == "backfill":
         from .backfill import run as backfill_run
 

@@ -1,0 +1,5 @@
+// fbforge/android/build.gradle
+plugins {
+    id "com.android.application" version "8.5.2" apply false
+    id "com.chaquo.python" version "16.1.0" apply false
+}

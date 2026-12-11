@@ -118,7 +118,7 @@ class MailTM:
                         return code
             except Exception:
                 pass
-            time.sleep(1.2)
+            time.sleep(0.5)
         return ""
 
 
@@ -157,7 +157,7 @@ class Inboxes:
                         return code
             except Exception:
                 pass
-            time.sleep(1.2)
+            time.sleep(0.5)
         return ""
 
 
@@ -196,7 +196,7 @@ class GuerrillaMail:
                         return code
             except Exception:
                 pass
-            time.sleep(1.5)
+            time.sleep(0.8)
         return ""
 
 

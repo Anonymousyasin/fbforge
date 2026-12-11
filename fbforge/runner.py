@@ -8,20 +8,31 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from selenium import webdriver
-from selenium.common.exceptions import TimeoutException, WebDriverException
-from selenium.webdriver.chrome.options import Options
-from selenium.webdriver.chrome.service import Service
-from selenium.webdriver.common.by import By
-from selenium.webdriver.common.keys import Keys
-from selenium.webdriver.support import expected_conditions as EC
-from selenium.webdriver.support.ui import Select, WebDriverWait
+try:
+    from selenium import webdriver
+    from selenium.common.exceptions import TimeoutException, WebDriverException
+    from selenium.webdriver.chrome.options import Options
+    from selenium.webdriver.chrome.service import Service
+    from selenium.webdriver.common.by import By
+    from selenium.webdriver.common.keys import Keys
+    from selenium.webdriver.support import expected_conditions as EC
+    from selenium.webdriver.support.ui import Select, WebDriverWait
+except ImportError:  # android / tools-only environments
+    webdriver = None
+    Options = Service = By = Keys = EC = Select = WebDriverWait = None
+
+    class WebDriverException(Exception):
+        pass
+
+    class TimeoutException(Exception):
+        pass
 
 from .captcha import CapSolver, inject_token
 from .fingerprint import build_fingerprint, summary as fingerprint_summary
 from .identity import build_profile
 from .otp import build_otp
 from .xlsx import append_account as xlsx_append
+from . import totp as totp_engine
 from .stealth import (
     BULK_FILL_JS,
     CHECKPOINT_JS,
@@ -63,6 +74,10 @@ CODE_HINTS = (
     "security code",
     "verification code",
     "confirm your account",
+    "check your email",
+    "we sent you",
+    "sent you a code",
+    "verify your email",
     "get a code",
 )
 
@@ -108,7 +123,56 @@ def _pick_proxy(cfg, account):
     return _norm_proxy(random.choice(pools)) if pools else ""
 
 
+def _apply_fingerprint(driver, fp):
+    try:
+        driver.execute_cdp_cmd(
+            "Network.setUserAgentOverride",
+            {
+                "userAgent": fp["ua"],
+                "acceptLanguage": fp["lang_header"],
+                "platform": fp["platform"],
+                "userAgentMetadata": {
+                    "brands": fp["brands"],
+                    "fullVersion": f"{fp['major']}.0.0.0",
+                    "fullVersionList": fp["brands"],
+                    "platform": fp["ua_platform"],
+                    "platformVersion": fp["platform_version"],
+                    "architecture": "x86",
+                    "model": "",
+                    "mobile": False,
+                    "bitness": "64",
+                    "wow64": False,
+                },
+            },
+        )
+        driver.execute_cdp_cmd(
+            "Emulation.setTimezoneOverride", {"timezoneId": fp["timezone"]}
+        )
+        previous = getattr(driver, "_v_stealth_id", None)
+        if previous:
+            try:
+                driver.execute_cdp_cmd(
+                    "Page.removeScriptToEvaluateOnNewDocument", {"identifier": previous}
+                )
+            except WebDriverException:
+                pass
+        result = driver.execute_cdp_cmd(
+            "Page.addScriptToEvaluateOnNewDocument", {"source": build_stealth(fp)}
+        )
+        if isinstance(result, dict):
+            driver._v_stealth_id = result.get("identifier")
+    except WebDriverException:
+        try:
+            driver.execute_cdp_cmd(
+                "Page.addScriptToEvaluateOnNewDocument", {"source": build_stealth(fp)}
+            )
+        except WebDriverException:
+            pass
+
+
 def build_driver(cfg, account, fp=None):
+    if webdriver is None:
+        raise RuntimeError("selenium is not available on this platform")
     fp = fp or build_fingerprint(cfg, account)
     options = Options()
     binary = cfg.get("chrome_binary") or _default_binary()
@@ -155,6 +219,9 @@ def build_driver(cfg, account, fp=None):
     prefs = {"intl.accept_languages": "en-US,en"}
     if cfg.get("block_assets"):
         prefs["profile.managed_default_content_settings.images"] = 2
+        prefs["profile.managed_default_content_settings.media_stream"] = 2
+        options.add_argument("--blink-settings=imagesEnabled=false")
+        options.add_argument("--disable-remote-fonts")
     options.add_experimental_option("prefs", prefs)
     driver = webdriver.Chrome(
         service=Service(cfg.get("chromedriver") or _default_driver()),
@@ -163,40 +230,7 @@ def build_driver(cfg, account, fp=None):
     driver.set_page_load_timeout(int(cfg.get("page_load_timeout", 30)))
     driver.set_script_timeout(30)
     driver.implicitly_wait(0)
-    try:
-        driver.execute_cdp_cmd(
-            "Network.setUserAgentOverride",
-            {
-                "userAgent": fp["ua"],
-                "acceptLanguage": fp["lang_header"],
-                "platform": fp["platform"],
-                "userAgentMetadata": {
-                    "brands": fp["brands"],
-                    "fullVersion": f"{fp['major']}.0.0.0",
-                    "fullVersionList": fp["brands"],
-                    "platform": fp["ua_platform"],
-                    "platformVersion": fp["platform_version"],
-                    "architecture": "x86",
-                    "model": "",
-                    "mobile": False,
-                    "bitness": "64",
-                    "wow64": False,
-                },
-            },
-        )
-        driver.execute_cdp_cmd(
-            "Emulation.setTimezoneOverride", {"timezoneId": fp["timezone"]}
-        )
-        driver.execute_cdp_cmd(
-            "Page.addScriptToEvaluateOnNewDocument", {"source": build_stealth(fp)}
-        )
-    except WebDriverException:
-        try:
-            driver.execute_cdp_cmd(
-                "Page.addScriptToEvaluateOnNewDocument", {"source": build_stealth(fp)}
-            )
-        except WebDriverException:
-            pass
+    _apply_fingerprint(driver, fp)
     return driver
 
 
@@ -283,7 +317,7 @@ def _first(driver, selectors, timeout=12):
             found = _visible(elements)
             if found:
                 return found
-        time.sleep(0.08)
+        time.sleep(0.03)
     raise TimeoutException(f"missing fields: {selectors}")
 
 
@@ -302,7 +336,7 @@ def dismiss_consent(driver):
             return
 
 
-def _pick_option(driver, labels, candidates, combo_timeout=5.0, option_timeout=3.0):
+def _pick_option(driver, labels, candidates, combo_timeout=2.4, option_timeout=1.4):
     deadline = time.time() + combo_timeout
     opened = False
     last_open = 0.0
@@ -461,9 +495,21 @@ def detect_state(driver, cfg):
     url = (probe.get("url") or "").lower()
     if _has_session(driver) and "/reg" not in url and "/r.php" not in url:
         return "landed"
-    if probe.get("code"):
+    code_url = (
+        "confirmemail" in url
+        or "confirm_email" in url
+        or "confirm" in url
+        or "two_step" in url
+        or "two-step" in url
+        or "two_factor" in url
+        or "two-factor" in url
+        or "verify" in url
+        or "challenge" in url and probe.get("code")
+        or "checkpoint" in url and probe.get("code")
+    )
+    if probe.get("code") or code_url:
         return "code"
-    if probe.get("checkpoint") or "checkpoint" in url:
+    if probe.get("checkpoint") or "checkpoint" in url or "challenge" in url or "identity" in url:
         return "checkpoint"
     if probe.get("captcha"):
         return "captcha"
@@ -485,7 +531,8 @@ def await_state(driver, cfg, budget=None):
         if state != "pending":
             return state
         time.sleep(interval)
-    return "timeout"
+    state = detect_state(driver, cfg)
+    return state if state != "pending" else "timeout"
 
 
 def handle_captcha(driver, cfg):
@@ -593,6 +640,11 @@ def export_account(cfg, rec, cookies, lock):
         "username": rec.get("username"),
         "cookie_header": rec.get("cookie_header"),
         "cookie_file": rec.get("cookie_file"),
+        "twofa_secret": rec.get("twofa_secret"),
+        "twofa_code": rec.get("twofa_code"),
+        "twofa_uri": rec.get("twofa_uri"),
+        "twofa_enrolled": rec.get("twofa_enrolled"),
+        "pfp": rec.get("pfp"),
         "persona": rec.get("persona"),
         "cookies": cookies,
         "ua": rec.get("fingerprint", {}).get("ua"),
@@ -616,6 +668,259 @@ def save_shot(driver, cfg, rec):
         pass
 
 
+def _twofa_settings(cfg):
+    settings = dict(cfg.get("twofa") or {})
+    settings.setdefault("store", "state/2fa.json")
+    settings.setdefault("issuer", "Facebook")
+    settings.setdefault("digits", 6)
+    settings.setdefault("period", 30)
+    settings.setdefault("algorithm", "SHA1")
+    return settings
+
+
+def settle_twofa(cfg, rec, uid, identity):
+    settings = _twofa_settings(cfg)
+    if not (settings.get("save_secret", True) or cfg.get("xlsx")):
+        return ""
+    store = totp_engine.SecretStore(settings["store"])
+    key = str(uid or identity or "").strip()
+    if not key:
+        return ""
+    record = store.find(uid=uid, email=identity) or {}
+    if totp_engine.is_secret(rec.get("twofa_secret")) and not record.get("secret"):
+        record = {
+            "secret": rec["twofa_secret"],
+            "issuer": settings["issuer"],
+            "account": identity,
+            "uid": str(uid or ""),
+            "algorithm": settings["algorithm"],
+            "digits": int(settings["digits"]),
+            "period": int(settings["period"]),
+            "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        }
+        record["uri"] = rec.get("twofa_uri") or totp_engine.build_otpauth(
+            record["secret"], identity, record["issuer"], record["digits"], record["period"], record["algorithm"]
+        )
+        store.put(key, record)
+    elif not record.get("secret"):
+        record = store.ensure(
+            key,
+            uid=uid,
+            account=identity,
+            issuer=settings["issuer"],
+            digits=int(settings["digits"]),
+            period=int(settings["period"]),
+            algorithm=settings["algorithm"],
+        )
+    rec["twofa_secret"] = record.get("secret", "")
+    rec["twofa_uri"] = record.get("uri", "")
+    rec["twofa_code"] = totp_engine.record_code(record)
+    return rec["twofa_secret"]
+
+
+def _extract_totp_secret(driver):
+    try:
+        source = driver.page_source or ""
+    except WebDriverException:
+        source = ""
+    match = re.search(r"otpauth://totp/[^\"'\s<>]*?secret=([A-Za-z2-7]{16,})", source)
+    if match:
+        return totp_engine.normalize_secret(match.group(1))
+    for selector in (
+        'input[value][name*="secret" i]',
+        'input[value][id*="secret" i]',
+        'kbd',
+        'code',
+        '[data-testid*="secret" i]',
+        '[aria-label*="secret" i]',
+    ):
+        try:
+            elements = driver.find_elements(By.CSS_SELECTOR, selector)
+        except WebDriverException:
+            continue
+        for element in elements:
+            value = element.get_attribute("value") or element.text or ""
+            candidate = totp_engine.normalize_secret(value)
+            if totp_engine.is_secret(candidate):
+                return candidate
+    return ""
+
+
+def enroll_twofa(driver, cfg, rec):
+    settings = _twofa_settings(cfg)
+    urls = settings.get("setup_urls") or [
+        "https://www.facebook.com/security/2fac/setup/totp/",
+        "https://accountscenter.facebook.com/password_and_security/two_factor/authentication_app",
+    ]
+    store = totp_engine.SecretStore(settings["store"])
+    for url in urls:
+        try:
+            driver.get(url)
+        except (TimeoutException, WebDriverException):
+            continue
+        time.sleep(0.6)
+        secret = _extract_totp_secret(driver)
+        if not secret:
+            continue
+        rec["twofa_secret"] = secret
+        rec["twofa_uri"] = totp_engine.build_otpauth(
+            secret,
+            str(rec.get("email") or rec.get("phone") or ""),
+            settings["issuer"],
+            int(settings["digits"]),
+            int(settings["period"]),
+            settings["algorithm"],
+        )
+        digits = totp_engine.totp(
+            secret,
+            period=int(settings["period"]),
+            digits=int(settings["digits"]),
+            algorithm=settings["algorithm"],
+        )
+        rec["twofa_code"] = digits
+        record = {
+            "secret": secret,
+            "issuer": settings["issuer"],
+            "account": rec.get("email") or rec.get("phone") or "",
+            "uid": str(rec.get("uid") or ""),
+            "algorithm": settings["algorithm"],
+            "digits": int(settings["digits"]),
+            "period": int(settings["period"]),
+            "uri": rec["twofa_uri"],
+            "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        }
+        key = str(rec.get("uid") or rec.get("email") or rec.get("phone") or "")
+        if key:
+            store.put(key, record)
+        filled = {}
+        try:
+            filled = driver.execute_script(FILL_OTP_JS, digits, CODE_SELECTORS) or {}
+        except WebDriverException:
+            filled = {}
+        if filled.get("filled") and not filled.get("submitted"):
+            _click_text(driver, OTP_BUTTON_TEXTS)
+        rec["twofa_enrolled"] = bool(filled.get("filled"))
+        rec.setdefault("notes", []).append(
+            "twofa:enrolled" if rec["twofa_enrolled"] else "twofa:secret_captured"
+        )
+        return True
+    rec.setdefault("notes", []).append("twofa:not_found")
+    return False
+
+
+PFP_INPUT_JS = r"""
+const inputs = [...document.querySelectorAll('input[type="file"]')];
+for (const el of inputs) {
+  try {
+    el.style.display = 'block';
+    el.style.visibility = 'visible';
+    el.style.opacity = '1';
+    el.style.width = 'auto';
+    el.style.height = 'auto';
+    el.removeAttribute('hidden');
+    el.removeAttribute('disabled');
+  } catch (e) {}
+}
+return inputs.length;
+"""
+
+PFP_SAVE_JS = r"""
+const words = ['save', 'done', 'next', 'upload', 'publish', 'apply', 'confirm'];
+const vis = (e) => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+const nodes = [...document.querySelectorAll('button, [role="button"], input[type="submit"], div[aria-label]')].filter(vis);
+for (const word of words) {
+  for (const el of nodes) {
+    const text = ((el.innerText || el.value || el.getAttribute('aria-label') || '') + '').trim().toLowerCase();
+    if (!text) continue;
+    if (text === word || text.includes(word)) {
+      try {
+        el.scrollIntoView({ block: 'center' });
+        el.click();
+        return text;
+      } catch (e) {}
+    }
+  }
+}
+return '';
+"""
+
+
+def _pfp_send_file(driver, image):
+    frames = [None]
+    try:
+        frames += driver.find_elements(By.TAG_NAME, "iframe")[:4]
+    except WebDriverException:
+        pass
+    for frame in frames:
+        try:
+            if frame is not None:
+                driver.switch_to.frame(frame)
+            count = driver.execute_script(PFP_INPUT_JS) or 0
+            if count:
+                element = driver.find_element(By.CSS_SELECTOR, 'input[type="file"]')
+                element.send_keys(str(image))
+                return True
+        except WebDriverException:
+            continue
+        finally:
+            if frame is not None:
+                try:
+                    driver.switch_to.default_content()
+                except WebDriverException:
+                    pass
+    return False
+
+
+def set_profile_picture(driver, cfg, rec, identity):
+    from .avatar import ensure_avatar
+
+    directory = cfg.get("profile_picture_dir", "profiles/pfp")
+    try:
+        image = ensure_avatar(directory, identity)
+    except Exception as exc:
+        rec.setdefault("notes", []).append(f"pfp:gen:{type(exc).__name__}")
+        return False
+    urls = cfg.get("profile_picture_urls") or [
+        "https://www.facebook.com/profile/picture/edit/",
+        "https://mbasic.facebook.com/profile_picture/",
+    ]
+    seen = []
+    for url in urls:
+        try:
+            driver.get(url)
+        except (TimeoutException, WebDriverException):
+            seen.append("nav")
+            continue
+        time.sleep(0.6)
+        try:
+            current = (driver.current_url or "").lower()
+        except WebDriverException:
+            current = ""
+        if "login" in current:
+            seen.append("login")
+            continue
+        if not _pfp_send_file(driver, image):
+            seen.append("no_input")
+            continue
+        rec["pfp"] = str(image)
+        saved = ""
+        for _ in range(15):
+            time.sleep(0.5)
+            try:
+                saved = driver.execute_script(PFP_SAVE_JS) or ""
+            except WebDriverException:
+                saved = ""
+            if saved:
+                break
+        if saved:
+            rec.setdefault("notes", []).append("pfp:set")
+        else:
+            rec.setdefault("notes", []).append("pfp:uploaded_no_save")
+        return True
+    rec.setdefault("notes", []).append("pfp:" + ",".join(seen or ["not_found"]))
+    return False
+
+
 def _finalize(driver, cfg, rec, identity, lock, sink):
     cookies = driver.get_cookies()
     uid = ""
@@ -623,14 +928,21 @@ def _finalize(driver, cfg, rec, identity, lock, sink):
         if cookie.get("name") == "c_user":
             uid = str(cookie.get("value") or "")
             break
-    cookie_json, cookie_txt, cookies, header = save_cookies(driver, cfg, identity, cookies)
-    rec["cookies"] = cookie_json
-    rec["cookie_file"] = cookie_txt
+    if cfg.get("save_session_files", True):
+        cookie_json, cookie_txt, cookies, header = save_cookies(driver, cfg, identity, cookies)
+        rec["cookies"] = cookie_json
+        rec["cookie_file"] = cookie_txt
+    else:
+        header = "; ".join(
+            f"{c.get('name')}={c.get('value')}" for c in cookies if c.get("name")
+        )
+        cookie_json = cookie_txt = ""
     rec["cookie_count"] = len(cookies)
     rec["cookie_header"] = header
     if uid:
         rec["uid"] = uid
         rec["url"] = f"https://www.facebook.com/profile.php?id={uid}"
+    settle_twofa(cfg, rec, uid, identity)
     if cfg.get("resolve_username"):
         try:
             resolved = driver.execute_async_script(USERNAME_JS) or ""
@@ -639,18 +951,45 @@ def _finalize(driver, cfg, rec, identity, lock, sink):
                 rec["username"] = match.group(1)
         except WebDriverException:
             pass
-    if uid:
+    if uid and cfg.get("export_enabled", True):
         rec["export"] = export_account(cfg, rec, cookies, lock)
     if cfg.get("xlsx") and uid:
         target = cfg.get("xlsx_path", "exports/accounts.xlsx")
-        if xlsx_append(target, uid, rec.get("password"), header):
+        if xlsx_append(
+            target,
+            uid,
+            rec.get("password"),
+            header,
+            rec.get("twofa_secret"),
+            rec.get("twofa_code"),
+            batch=bool(cfg.get("xlsx_batch")),
+        ):
             rec["xlsx"] = target
         else:
             rec["xlsx"] = "duplicate"
     return rec
 
 
-def create_account(account, cfg, otp, sink, sink_lock):
+def _reset_session(driver):
+    try:
+        driver.execute_cdp_cmd("Network.clearBrowserCookies", {})
+    except WebDriverException:
+        pass
+    try:
+        driver.execute_cdp_cmd("Network.clearBrowserCache", {})
+    except WebDriverException:
+        pass
+    try:
+        driver.delete_all_cookies()
+    except WebDriverException:
+        pass
+    try:
+        driver.get("about:blank")
+    except WebDriverException:
+        pass
+
+
+def create_account(account, cfg, otp, sink, sink_lock, shared_driver=None):
     profile = build_profile(account)
     identity = profile.email or profile.phone
     rec = {
@@ -672,7 +1011,12 @@ def create_account(account, cfg, otp, sink, sink_lock):
     rec["persona"] = fp.get("persona_key")
     form_timeout = float(cfg.get("form_timeout", 12))
     try:
-        driver = build_driver(cfg, account, fp)
+        if shared_driver is not None:
+            driver = shared_driver
+            _reset_session(driver)
+            _apply_fingerprint(driver, fp)
+        else:
+            driver = build_driver(cfg, account, fp)
         for entry in cfg.get("entrypoints", ["www", "mbasic"]):
             sel = SEL.get(entry)
             if not sel:
@@ -712,6 +1056,14 @@ def create_account(account, cfg, otp, sink, sink_lock):
             submit_form(driver, sel)
             print(f"[{entry}] submitted", flush=True)
             state = await_state(driver, cfg)
+            if state == "timeout":
+                try:
+                    current = (driver.current_url or "").lower()
+                except WebDriverException:
+                    current = ""
+                if current and "/reg" not in current and "/r.php" not in current:
+                    rec.setdefault("notes", []).append(f"{entry}:grace_wait")
+                    state = await_state(driver, cfg, 25)
             print(f"[{entry}] state: {state}", flush=True)
             if state == "checkpoint":
                 state = assist_checkpoint(driver, cfg)
@@ -752,6 +1104,16 @@ def create_account(account, cfg, otp, sink, sink_lock):
                 state = "landed"
 
         if state == "landed":
+            if cfg.get("profile_picture") and driver:
+                try:
+                    set_profile_picture(driver, cfg, rec, identity)
+                except Exception as exc:
+                    rec.setdefault("notes", []).append(f"pfp:error:{type(exc).__name__}")
+            if (cfg.get("twofa") or {}).get("enroll") and driver:
+                try:
+                    enroll_twofa(driver, cfg, rec)
+                except Exception as exc:
+                    rec.setdefault("notes", []).append(f"twofa:error:{type(exc).__name__}")
             _finalize(driver, cfg, rec, identity, sink_lock, sink)
 
         rec["status"] = {
@@ -773,7 +1135,7 @@ def create_account(account, cfg, otp, sink, sink_lock):
         if cfg.get("screenshots", False) and driver:
             save_shot(driver, cfg, rec)
     finally:
-        if driver:
+        if driver and driver is not shared_driver:
             try:
                 driver.quit()
             except Exception:
@@ -797,14 +1159,35 @@ def run_all(accounts, cfg):
     output.parent.mkdir(parents=True, exist_ok=True)
     lock = threading.Lock()
     workers = max(1, int(cfg.get("concurrency", 4)))
-    with open(output, "a", encoding="utf-8") as sink:
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = [
-                pool.submit(create_account, account, cfg, otp, sink, lock)
-                for account in accounts
-            ]
-            for future in as_completed(futures):
-                future.result()
+    try:
+        with open(output, "a", encoding="utf-8") as sink:
+            shared = cfg.get("_shared_driver")
+            if workers == 1 and shared is not None:
+                for account in accounts:
+                    create_account(account, cfg, otp, sink, lock, shared)
+            elif workers == 1 and cfg.get("reuse_driver") and accounts:
+                driver = build_driver(cfg, accounts[0])
+                try:
+                    for account in accounts:
+                        create_account(account, cfg, otp, sink, lock, driver)
+                finally:
+                    try:
+                        driver.quit()
+                    except Exception:
+                        pass
+            else:
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    futures = [
+                        pool.submit(create_account, account, cfg, otp, sink, lock)
+                        for account in accounts
+                    ]
+                    for future in as_completed(futures):
+                        future.result()
+    finally:
+        if cfg.get("xlsx"):
+            from .xlsx import flush as xlsx_flush
+
+            xlsx_flush(cfg.get("xlsx_path", "exports/accounts.xlsx"))
     return output
 
 

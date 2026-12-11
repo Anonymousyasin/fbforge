@@ -8,7 +8,7 @@ import time
 from email.header import decode_header
 from urllib.request import Request, urlopen
 
-from . import freephone, tempmail
+from . import freephone, tempmail, totp as totp_engine
 
 CODE_RE = re.compile(r"(?<!\d)(\d{5,8})(?!\d)")
 
@@ -167,8 +167,42 @@ class FreeSMSOTP:
         return freephone.read_code(box, timeout=timeout)
 
 
+class TOTPOTP:
+    """Generates the rolling authenticator code from a stored 2fa secret."""
+
+    def get(self, account, cfg):
+        base = (cfg.get("otp") or {}).get("totp") or {}
+        store_path = (
+            base.get("store")
+            or (cfg.get("twofa") or {}).get("store")
+            or "state/2fa.json"
+        )
+        store = totp_engine.SecretStore(store_path)
+        record = store.find(account) or {}
+        secret = (
+            account.get("twofa_secret")
+            or record.get("secret")
+            or ""
+        )
+        if not totp_engine.is_secret(secret):
+            return ManualOTP().get(account, cfg)
+        return totp_engine.totp(
+            secret,
+            period=int(account.get("twofa_period") or record.get("period") or base.get("period") or 30),
+            digits=int(account.get("twofa_digits") or record.get("digits") or base.get("digits") or 6),
+            algorithm=(
+                account.get("twofa_algorithm")
+                or record.get("algorithm")
+                or base.get("algorithm")
+                or "SHA1"
+            ),
+        )
+
+
 def build_otp(cfg):
     mode = ((cfg.get("otp") or {}).get("mode") or "manual").lower()
+    if mode == "totp":
+        return TOTPOTP()
     if mode == "imap":
         return IMAPOTP()
     if mode == "http":

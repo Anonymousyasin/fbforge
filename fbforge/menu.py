@@ -1,10 +1,13 @@
 # fbforge/fbforge/menu.py
 import json
+import os
 import shutil
+import sys
+import time
 from pathlib import Path
 
 from . import freephone, tempmail, xlsx
-from .runner import run_all
+from .runner import build_driver, run_all
 
 BANNER = r"""
   ______ ____  ____ _____ ____  _____ ______
@@ -13,13 +16,50 @@ BANNER = r"""
  |  __| |  _ <|  _ < | || |  | |  _  /|  __|
  | |    | |_) | |_) || || |__| | | \ \| |____
  |_|    |____/|____/_____\____/|_|  \_\______|
-        fast signup engine  ·  persona-locked
 """
 
 
+class Palette:
+    CLAY = "\033[38;5;130m"
+    MOSS = "\033[38;5;65m"
+    SAND = "\033[38;5;180m"
+    BONE = "\033[38;5;230m"
+    MUTED = "\033[38;5;138m"
+    RULE = "\033[38;5;137m"
+    BOLD = "\033[1m"
+    DIM = "\033[2m"
+    RESET = "\033[0m"
+
+
+_COLOR = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+
+
+def paint(text, *styles):
+    if not _COLOR or not styles:
+        return str(text)
+    return "".join(styles) + str(text) + Palette.RESET
+
+
+def rule(width=58):
+    return paint("─" * width, Palette.RULE)
+
+
+def section(title, hint=""):
+    line = f"  {paint(title, Palette.BOLD, Palette.BONE)}"
+    if hint:
+        line += f"  {paint(hint, Palette.DIM, Palette.MUTED)}"
+    return line
+
+
+def field(key, value, width=11):
+    return f"  {paint(f'{key:<{width}}', Palette.MUTED)}{paint(value, Palette.BONE)}"
+
+
 def ask(prompt, default=""):
+    arrow = paint("›", Palette.CLAY)
+    text = paint(prompt, Palette.SAND)
     try:
-        value = input(prompt).strip()
+        value = input(f"  {arrow} {text}").strip()
     except EOFError:
         return default
     return value or default
@@ -35,7 +75,7 @@ def ask_int(prompt, default=1, low=1, high=50):
 
 
 def press_enter():
-    ask("\nenter to continue ")
+    ask(paint("enter to continue", Palette.DIM))
 
 
 def find_config(path="config.json"):
@@ -53,26 +93,44 @@ def load_config(path="config.json"):
     return json.loads(find_config(path).read_text(encoding="utf-8"))
 
 
+STATUS_COLORS = {
+    "created": Palette.MOSS,
+    "pending": Palette.SAND,
+    "checkpoint": Palette.SAND,
+    "captcha_blocked": Palette.SAND,
+    "otp_failed": Palette.CLAY,
+    "form_error": Palette.CLAY,
+    "timeout": Palette.CLAY,
+    "error": Palette.CLAY,
+    "failed": Palette.CLAY,
+}
+
+
 def show(rec):
+    status = str(rec.get("status") or "")
+    color = STATUS_COLORS.get(status, Palette.BONE)
     print()
-    print(f"  status    {rec.get('status')}")
-    if rec.get("email"):
-        print(f"  email     {rec['email']}")
-    if rec.get("phone"):
-        print(f"  phone     {rec['phone']}")
-    print(f"  password  {rec.get('password')}")
+    print(f"  {paint(f'{status:<16}', color)} {paint(rec.get('email') or rec.get('phone') or '', Palette.BONE)}")
+    if rec.get("email") and rec.get("phone"):
+        print(field("phone", rec["phone"]))
+    if rec.get("password"):
+        print(field("password", rec["password"]))
     if rec.get("uid"):
-        print(f"  uid       {rec['uid']}")
+        print(field("uid", rec["uid"]))
     if rec.get("url"):
-        print(f"  url       {rec['url']}")
+        print(field("url", rec["url"]))
     if rec.get("cookie_header"):
-        print(f"  cookie    {rec['cookie_header']}")
+        print(field("cookie", rec["cookie_header"]))
     if rec.get("cookies"):
-        print(f"  file      {rec['cookies']}")
+        print(field("file", rec["cookies"]))
     if rec.get("export"):
-        print(f"  export    {rec['export']}")
+        print(field("export", rec["export"]))
+    if rec.get("twofa_secret"):
+        print(field("2fa", rec["twofa_secret"]))
+    if rec.get("twofa_code"):
+        print(field("2fa code", rec["twofa_code"]))
     if rec.get("notes"):
-        print(f"  notes     {', '.join(rec['notes'])}")
+        print(field("notes", ", ".join(rec["notes"])))
     print()
 
 
@@ -91,158 +149,313 @@ def run_one(account, cfg, quiet=False):
     return rec
 
 
+def manual_run(cfg, first_name, last_name, password="", save=False):
+    try:
+        box = tempmail.create("auto")
+    except Exception as exc:
+        print(f"  {paint('inbox failed', Palette.CLAY)} {paint(type(exc).__name__ + ': ' + str(exc), Palette.MUTED)}")
+        return {}
+    print(f"  {paint('inbox', Palette.MUTED)} {paint(box['email'], Palette.BONE)} {paint('via ' + box['provider'], Palette.DIM, Palette.MUTED)}")
+    cfg.setdefault("otp", {})["mode"] = "tempmail"
+    cfg["concurrency"] = 1
+    if not save:
+        cfg["xlsx"] = False
+        cfg["export_enabled"] = False
+        cfg["save_session_files"] = False
+        cfg.setdefault("twofa", {})["save_secret"] = False
+    account = {
+        "email": box["email"],
+        "password": password,
+        "first_name": first_name,
+        "last_name": last_name,
+        "mailbox": box,
+    }
+    return run_one(account, cfg)
+
+
 def manual(cfg):
-    print("\nmanual account")
-    contact = ""
-    while not contact:
-        contact = ask("email or phone: ")
-        if contact and "@" in contact and "." not in contact.split("@")[-1]:
-            print("  invalid email domain")
-            contact = ""
-    email = contact if "@" in contact else ""
-    phone = "" if email else contact
-    password = ask("password (blank = generate): ")
-    proxy = ask("proxy (blank = none): ")
-    print("\notp delivery")
-    print("  1  manual (you paste the code)")
-    print("  2  imap (reads your inbox)")
-    mode = ask("choose [1]: ", "1")
-    if mode == "2":
-        cfg.setdefault("otp", {})["mode"] = "imap"
-        imap = cfg["otp"].setdefault("imap", {})
-        imap["host"] = ask("imap host [imap.gmail.com]: ", imap.get("host") or "imap.gmail.com")
-        imap["user"] = ask("imap user: ", imap.get("user") or email)
-        imap["password"] = ask("imap app password: ", imap.get("password") or "")
-    else:
-        cfg.setdefault("otp", {})["mode"] = "manual"
-    account = {"email": email, "phone": phone, "password": password, "proxy": proxy}
-    run_one(account, cfg)
+    print()
+    print(section("manual account", "one at a time · temp inbox · nothing saved"))
+    print(rule())
+    first_name = ask("first name")
+    last_name = ask("last name")
+    password = ask("password (blank = generate)")
+    manual_run(cfg, first_name, last_name, password, save=False)
 
 
-def _signup_batch(cfg, provider, target, label):
-    limit = max(target * 3, target + 10)
+def _results_offset():
+    target = Path("results.jsonl")
+    return len(target.read_text(encoding="utf-8").splitlines()) if target.exists() else 0
+
+
+def _created_since(offset):
+    target = Path("results.jsonl")
+    if not target.exists():
+        return 0
+    lines = target.read_text(encoding="utf-8").splitlines()[offset:]
     made = 0
-    attempt = 0
-    while made < target and attempt < limit:
-        attempt += 1
+    for line in lines:
         try:
-            box = tempmail.create(provider)
-        except Exception as exc:
-            print(f"  [{label} {attempt}] inbox failed: {type(exc).__name__}: {exc}")
+            if json.loads(line).get("status") == "created":
+                made += 1
+        except json.JSONDecodeError:
             continue
-        print(f"  [{label} {attempt}] create {made + 1}/{target} · {box['email']} via {box['provider']}")
+    return made
+
+
+def quick_create(cfg, target, stop_event=None, password=""):
+    made_total = 0
+    attempt_total = 0
+    cap = max(target * 3, target + 10)
+    driver = None
+    misses = 0
+    while made_total < target and attempt_total < cap:
+        if stop_event is not None and stop_event.is_set():
+            print(f"  {paint('stopped', Palette.CLAY)}")
+            break
+        attempt_total += 1
+        try:
+            box = tempmail.create("auto")
+        except Exception as exc:
+            print(f"  {paint('inbox failed', Palette.CLAY)} {paint(type(exc).__name__, Palette.MUTED)}")
+            continue
         account = {
             "email": box["email"],
-            "password": "",
-            "proxy": "",
+            "password": password,
             "mailbox": box,
         }
-        rec = run_one(account, cfg)
-        if rec.get("status") == "created" and rec.get("uid"):
-            made += 1
-            print(f"  progress {label} {made}/{target} · uid {rec['uid']}")
-        else:
-            print(f"  miss · {rec.get('status')} · next")
-    return made, attempt
+        print(
+            f"  {paint(f'[{made_total + 1}/{target}]', Palette.MUTED)} "
+            f"{paint(box['email'], Palette.BONE)} {paint('via ' + box['provider'], Palette.DIM, Palette.MUTED)}"
+        )
+        if cfg.get("reuse_driver") and driver is None:
+            driver = build_driver(cfg, account)
+            cfg["_shared_driver"] = driver
+        before = _results_offset()
+        run_all([account], cfg)
+        made = _created_since(before)
+        made_total += made
+        if made:
+            misses = 0
+        elif made_total < target and attempt_total < cap:
+            misses += 1
+            wait = min(60, 8 * misses)
+            print(f"  {paint('miss', Palette.CLAY)} · backoff {wait}s before the next one")
+            if stop_event is not None:
+                stop_event.wait(wait)
+            else:
+                time.sleep(wait)
+    if driver is not None:
+        cfg.pop("_shared_driver", None)
+        try:
+            driver.quit()
+        except Exception:
+            pass
+    return made_total, attempt_total
+
+
+def fast_settings(cfg):
+    cfg.setdefault("otp", {})["mode"] = "tempmail"
+    cfg["concurrency"] = 1
+    cfg["xlsx"] = True
+    cfg["xlsx_batch"] = True
+    cfg["reuse_driver"] = True
+    cfg["block_assets"] = True
+    cfg["entrypoints"] = ["www"]
+    cfg["page_load_timeout"] = min(int(cfg.get("page_load_timeout", 30)), 12)
+    cfg["poll_interval"] = min(float(cfg.get("poll_interval", 0.12)), 0.05)
+    cfg["state_timeout"] = max(int(cfg.get("state_timeout", 25)), 30)
+    cfg["form_timeout"] = min(int(cfg.get("form_timeout", 12)), 10)
+    cfg["otp_attempts"] = 1
+
+
+def quick_run(cfg, target, stop_event=None, password=""):
+    fast_settings(cfg)
+    started = time.time()
+    made, attempts = quick_create(cfg, target, stop_event, password)
+    elapsed = time.time() - started
+    rate = made / elapsed * 60 if elapsed > 0 and made else 0
+    return {
+        "made": made,
+        "target": target,
+        "attempts": attempts,
+        "seconds": round(elapsed, 1),
+        "per_minute": round(rate, 1),
+        "path": cfg.get("xlsx_path", "exports/accounts.xlsx"),
+    }
 
 
 def auto_mail(cfg):
-    print("\nautomatic signup · disposable email · sequential")
-    target = ask_int("accounts per loop [1]: ", 1, 1, 500)
-    loops = ask_int("loops [1]: ", 1, 1, 100)
-    print("  provider: 1 auto  2 mail.tm  3 inboxes.com  4 guerrillamail")
-    pick = ask("choose [1]: ", "1")
-    provider = {"1": "auto", "2": "mail.tm", "3": "inboxes.com", "4": "guerrillamail"}.get(pick, "auto")
-    cfg.setdefault("otp", {})["mode"] = "tempmail"
-    cfg["concurrency"] = 1
-    total_made = 0
-    total_attempts = 0
-    print(f"  {loops} loop(s) × {target} account(s), one at a time\n")
-    for index in range(1, loops + 1):
-        print(f"  loop {index}/{loops}")
-        made, attempt = _signup_batch(cfg, provider, target, f"{index}")
-        total_made += made
-        total_attempts += attempt
-        print(f"  loop {index} done · {made}/{target} created · attempts {attempt}\n")
-        if made < target:
-            print("  loop hit the attempt cap, moving on")
-    print(f"  finished {total_made}/{loops * target} across {loops} loop(s) · attempts {total_attempts}")
+    print()
+    print(section("quick create", "disposable email · one by one · xlsx on"))
+    print(rule())
+    target = ask_int("how many accounts", 1, 1, 500)
+    shared_password = ask("password for all (blank = random each)")
+    print(
+        f"  {paint(str(target), Palette.BONE)} account(s) · sequential · "
+        f"{paint(cfg.get('xlsx_path', 'exports/accounts.xlsx'), Palette.MUTED)}"
+    )
+    print()
+    result = quick_run(cfg, target, password=shared_password)
+    print()
+    print(rule())
+    made = result["made"]
+    total = result["target"]
+    attempts = result["attempts"]
+    seconds = result["seconds"]
+    rate = result["per_minute"]
+    print(
+        f"  {paint('done', Palette.MOSS)}  {paint(f'{made}/{total} created', Palette.BONE)}"
+        f"  {paint(f'{attempts} attempts', Palette.MUTED)}"
+        f"  {paint(f'{seconds}s', Palette.MUTED)}"
+        f"  {paint(f'{rate}/min', Palette.MUTED)}"
+    )
+    print(f"  {paint('saved to', Palette.MUTED)} {paint(result['path'], Palette.BONE)}")
 
 
-def auto_phone(cfg):
-    print("\nautomatic signup · public sms number (experimental)")
-    print("  public numbers are shared and often already blocked by facebook.")
-    proxy = ask("proxy (blank = none): ")
+def phone_run(cfg):
     try:
         box = freephone.create()
     except Exception as exc:
-        print(f"  number lookup failed: {type(exc).__name__}: {exc}")
-        return
-    print(f"  number {box['number']}")
+        print(f"  {paint('number lookup failed', Palette.CLAY)} {paint(type(exc).__name__ + ': ' + str(exc), Palette.MUTED)}")
+        return {}
+    print(field("number", box["number"]))
     cfg.setdefault("otp", {})["mode"] = "freesms"
-    account = {"phone": box["number"], "password": "", "proxy": proxy, "sms_box": box}
-    run_one(account, cfg)
+    account = {"phone": box["number"], "password": "", "sms_box": box}
+    cfg["concurrency"] = 1
+    return run_one(account, cfg)
+
+
+def auto_phone(cfg):
+    print()
+    print(section("automatic phone", "public sms number · experimental"))
+    print(rule())
+    phone_run(cfg)
 
 
 def settings(cfg):
-    print("\nsettings")
-    print(f"  config       config.json")
-    print(f"  headless     {cfg.get('headless')}")
-    print(f"  concurrency  {cfg.get('concurrency')}")
-    print(f"  entrypoints  {', '.join(cfg.get('entrypoints') or [])}")
-    print(f"  otp mode     {(cfg.get('otp') or {}).get('mode')}")
-    print(f"  export       {cfg.get('exports')}")
-    print(f"  xlsx save    {cfg.get('xlsx', False)}")
-    print(f"  xlsx path    {cfg.get('xlsx_path', 'exports/accounts.xlsx')}")
-    print(f"  personas     {cfg.get('fingerprint_store')}")
+    print()
+    print(section("settings"))
+    print(rule())
+    print(field("config", "config.json"))
+    print(field("headless", cfg.get("headless")))
+    print(field("concurrency", cfg.get("concurrency")))
+    print(field("entrypoints", ", ".join(cfg.get("entrypoints") or [])))
+    print(field("otp mode", (cfg.get("otp") or {}).get("mode")))
+    print(field("export", cfg.get("exports")))
+    print(field("xlsx save", cfg.get("xlsx", False)))
+    print(field("xlsx path", cfg.get("xlsx_path", "exports/accounts.xlsx")))
+    print(field("personas", cfg.get("fingerprint_store")))
     for path in ("exports/accounts.jsonl", "results.jsonl"):
         target = Path(path)
         total = len(target.read_text(encoding="utf-8").splitlines()) if target.exists() else 0
-        print(f"  {path:<22} {total} records")
+        print(field(path, f"{total} records", width=22))
     xlsx_total = xlsx.count(cfg.get("xlsx_path", "exports/accounts.xlsx"))
-    print(f"  xlsx accounts          {xlsx_total} rows")
-    print("\n  1  toggle headless")
-    print("  2  change concurrency")
-    print("  3  change entrypoints")
-    print("  4  toggle xlsx save")
-    print("  5  rebuild xlsx from existing accounts")
-    pick = ask("choose (blank = back): ")
+    print(field("xlsx accounts", f"{xlsx_total} rows", width=22))
+    twofa_cfg = cfg.get("twofa") or {}
+    from .totp import SecretStore
+
+    twofa_store = SecretStore(twofa_cfg.get("store", "state/2fa.json"))
+    print(field("2fa store", f"{twofa_store.path} · {twofa_store.count()} secrets", width=22))
+    print(field("2fa enroll", twofa_cfg.get("enroll", False), width=22))
+    print()
+    print(rule())
+    print(f"  {paint('1', Palette.CLAY)}  toggle headless")
+    print(f"  {paint('2', Palette.CLAY)}  change concurrency")
+    print(f"  {paint('3', Palette.CLAY)}  change entrypoints")
+    print(f"  {paint('4', Palette.CLAY)}  toggle xlsx save")
+    print(f"  {paint('5', Palette.CLAY)}  rebuild xlsx from existing accounts")
+    print(f"  {paint('6', Palette.CLAY)}  view or generate a totp code")
+    print(f"  {paint('7', Palette.CLAY)}  toggle 2fa enrollment during signup")
+    print(f"  {paint('8', Palette.CLAY)}  toggle profile picture upload")
+    pick = ask("choose (blank = back)")
     if pick == "1":
         cfg["headless"] = not bool(cfg.get("headless"))
-        print(f"  headless -> {cfg['headless']}")
+        print(f"  headless -> {paint(cfg['headless'], Palette.BONE)}")
     elif pick == "2":
-        cfg["concurrency"] = ask_int("concurrency [4]: ", int(cfg.get("concurrency", 4)), 1, 16)
+        cfg["concurrency"] = ask_int("concurrency [4]", int(cfg.get("concurrency", 4)), 1, 16)
     elif pick == "3":
-        raw = ask("entrypoints (comma separated) [www,mbasic]: ", ",".join(cfg.get("entrypoints") or []))
+        raw = ask("entrypoints (comma separated) [www,mbasic]", ",".join(cfg.get("entrypoints") or []))
         cfg["entrypoints"] = [part.strip() for part in raw.split(",") if part.strip()]
     elif pick == "4":
         cfg["xlsx"] = not bool(cfg.get("xlsx", False))
         cfg.setdefault("xlsx_path", "exports/accounts.xlsx")
-        print(f"  xlsx save -> {cfg['xlsx']}")
-        print("  created accounts are written: uid - pass - cookies")
+        print(f"  xlsx save -> {paint(cfg['xlsx'], Palette.BONE)}")
+        print(f"  {paint('columns: uid · pass · 2fa secret · code · cookies', Palette.MUTED)}")
     elif pick == "5":
         from .backfill import run as backfill_run
 
         result = backfill_run(cfg.get("xlsx_path", "exports/accounts.xlsx"))
         print(
-            f"  imported {result['added']} · already there {result['skipped']} "
-            f"· total {result['rows']} rows"
+            f"  imported {paint(result['added'], Palette.BONE)} · already there "
+            f"{paint(result['skipped'], Palette.MUTED)} · total {paint(result['rows'], Palette.BONE)} rows"
         )
-    if pick in ("1", "2", "3", "4"):
+    elif pick == "6":
+        from .totp import build_otpauth, code_info, is_secret
+
+        target = ask("uid, email or base32 secret")
+        record = twofa_store.find(uid=target, email=target) or {}
+        secret = target if is_secret(target) else record.get("secret", "")
+        if not secret:
+            print(f"  {paint('nothing stored for that account and it is not a secret', Palette.CLAY)}")
+        else:
+            info = code_info(
+                secret,
+                period=int(record.get("period") or 30),
+                digits=int(record.get("digits") or 6),
+                algorithm=record.get("algorithm") or "SHA1",
+            )
+            print(field("code", info["code"]))
+            print(field("remaining", f"{info['remaining']}s / {info['period']}s"))
+            print(field("secret", secret))
+            print(field("uri", build_otpauth(secret, record.get("account") or target)))
+    elif pick == "7":
+        twofa_cfg = cfg.setdefault("twofa", {})
+        twofa_cfg["enroll"] = not bool(twofa_cfg.get("enroll", False))
+        print(f"  2fa enroll -> {paint(twofa_cfg['enroll'], Palette.BONE)}")
+    elif pick == "8":
+        cfg["profile_picture"] = not bool(cfg.get("profile_picture", False))
+        cfg.setdefault("profile_picture_dir", "profiles/pfp")
+        print(f"  profile picture -> {paint(cfg['profile_picture'], Palette.BONE)}")
+    if pick in ("1", "2", "3", "4", "7", "8"):
         Path("config.json").write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
-        print("  saved to config.json")
+        print(f"  {paint('saved to config.json', Palette.MUTED)}")
+
+
+def merge_xlsx(cfg):
+    print()
+    print(section("merge xlsx", "many workbooks into one"))
+    print(rule())
+    raw = ask("xlsx files (comma separated)")
+    sources = [part.strip() for part in raw.split(",") if part.strip()]
+    if not sources:
+        print(f"  {paint('no files given', Palette.CLAY)}")
+        return
+    missing = [path for path in sources if not Path(path).exists()]
+    if missing:
+        print(f"  {paint('missing', Palette.CLAY)} {', '.join(missing)}")
+        return
+    target = ask("output file", "exports/merged.xlsx")
+    dedupe = ask("drop duplicate uids [y]", "y").lower() not in ("n", "no")
+    result = xlsx.merge(target, sources, dedupe=dedupe)
+    print(field("merged", f"{result['rows']} rows from {len(result['sources'])} file(s)"))
+    print(field("saved", result["target"]))
 
 
 def loop(cfg_path="config.json"):
-    print(BANNER)
+    print(paint(BANNER, Palette.MOSS))
+    print(f"  {paint('fast signup engine', Palette.CLAY)}  {paint('·', Palette.RULE)}  {paint('persona-locked', Palette.MUTED)}")
+    print(rule())
     while True:
         cfg = load_config(cfg_path)
-        print("  1  manual account       your own email or phone")
-        print("  2  automatic account    free tempmail, no input")
-        print("  3  automatic phone      public sms number, experimental")
-        print("  4  settings")
-        print("  0  exit")
-        choice = ask("\nselect: ")
+        print(f"  {paint('1', Palette.CLAY)}  manual account      {paint('your own email or phone', Palette.MUTED)}")
+        print(f"  {paint('2', Palette.CLAY)}  quick create        {paint('enter how many · one by one · xlsx', Palette.MUTED)}")
+        print(f"  {paint('3', Palette.CLAY)}  automatic phone     {paint('public sms number, experimental', Palette.MUTED)}")
+        print(f"  {paint('4', Palette.CLAY)}  settings")
+        print(f"  {paint('5', Palette.CLAY)}  telegram bot       {paint('remote control', Palette.MUTED)}")
+        print(f"  {paint('6', Palette.CLAY)}  merge xlsx         {paint('many files into one', Palette.MUTED)}")
+        print(f"  {paint('0', Palette.CLAY)}  exit")
+        choice = ask("\nselect")
         try:
             if choice == "1":
                 manual(cfg)
@@ -252,15 +465,21 @@ def loop(cfg_path="config.json"):
                 auto_phone(cfg)
             elif choice == "4":
                 settings(cfg)
+            elif choice == "5":
+                from .telegram import run as telegram_run
+
+                telegram_run(cfg, cfg_path)
+            elif choice == "6":
+                merge_xlsx(cfg)
             elif choice in ("0", "q", "quit", "exit"):
-                print("bye.")
+                print(f"  {paint('bye.', Palette.MUTED)}")
                 return
             else:
                 continue
         except KeyboardInterrupt:
-            print("\ninterrupted.")
+            print(f"\n  {paint('interrupted.', Palette.MUTED)}")
             return
         except Exception as exc:
-            print(f"\n  error: {type(exc).__name__}: {exc}")
+            print(f"\n  {paint('error', Palette.CLAY)} {paint(type(exc).__name__ + ': ' + str(exc), Palette.MUTED)}")
         if choice in ("1", "2", "3"):
             press_enter()

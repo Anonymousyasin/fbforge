@@ -1,0 +1,17 @@
+[Unit]
+Description=fbforge telegram bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/fbforge
+EnvironmentFile=/opt/fbforge/.env
+ExecStart=/usr/bin/python3 -m fbforge telegram -c /opt/fbforge/config.json
+Restart=always
+RestartSec=5
+KillSignal=SIGINT
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

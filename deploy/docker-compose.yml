@@ -1,0 +1,22 @@
+# fbforge/deploy/docker-compose.yml
+services:
+  fbforge-bot:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: fbforge-bot
+    restart: unless-stopped
+    environment:
+      FBFORGE_TG_TOKEN: ${FBFORGE_TG_TOKEN:-}
+      FBFORGE_TG_PASSWORD: ${FBFORGE_TG_PASSWORD:-}
+    volumes:
+      - ../config.json:/app/config.json:ro
+      - ../exports:/app/exports
+      - ../profiles:/app/profiles
+      - ../state:/app/state
+      - ../results.jsonl:/app/results.jsonl
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

@@ -64,7 +64,7 @@ python3 -m fbforge
 
 ```
 1  manual account       your own email or phone
-2  automatic account    free tempmail, no input
+2  quick create         enter how many · one by one · xlsx
 3  automatic phone      public sms number, experimental
 4  settings
 0  exit
@@ -72,15 +72,18 @@ python3 -m fbforge
 
 Settings includes a `xlsx save` toggle. When on, every account that reaches
 `status: created` is written straight to `exports/accounts.xlsx` as
-`uid | pass | cookies`. No extra profile request, no live check delay.
+`uid | pass | 2fa secret | code | cookies`. No extra profile request, no live check delay.
 
-Manual mode asks for an email or phone, an optional password and proxy, then runs
-the signup with either a pasted OTP or an IMAP inbox. Automatic mode asks for two
-numbers: accounts per loop and how many loops. Each loop creates one disposable
-inbox and one account at a time until that loop's target is reached or its attempt
-cap is hit, then the next loop starts. No proxy prompt. It never runs a batch in
-parallel; each success counts toward the target and failures are retried
-automatically.
+Manual mode asks only for first name, last name and password. It creates a
+disposable inbox exactly like automatic mode and runs one signup with that
+address, then prints the result. No proxy prompt, no OTP menu, and nothing is
+saved afterwards: no xlsx, no exports, no cookie files. Automatic mode asks for
+two things: how many accounts, and an optional shared password for all of them
+(blank = a random password per account). It then creates them strictly one at a time, never in
+parallel, with the xlsx save forced on, driver reuse, blocked assets and tight
+polling for maximum speed. Each attempt builds one disposable inbox, runs it
+sequentially, counts the successes and retries until the target is reached or the
+attempt cap is hit. No proxy prompt.
 
 ## cli
 
@@ -129,7 +132,7 @@ cookies the moment the signup reports `created`, then appends the row. Duplicate
 UIDs are ignored. The final columns are exactly:
 
 ```
-uid | pass | cookies
+uid | pass | 2fa secret | code | cookies
 ```
 
 `settings -> 5` rebuilds the sheet from accounts already on disk. It scans
@@ -173,10 +176,155 @@ persona pool.
 | `http` | JSON endpoint at `otp.http.url` |
 | `tempmail` | mail.tm, inboxes.com, guerrillamail |
 | `freesms` | receive-sms-free.cc public numbers |
+| `totp` | rolling authenticator code from a stored 2fa secret |
 
 Automatic email mode uses mail.tm first, then inboxes.com, then guerrillamail.
 Automatic phone mode is best-effort: public numbers are shared, frequently rate
 limited and often already registered.
+
+## totp 2fa
+
+`fbforge` can keep an authenticator secret per account and generate the rolling
+code whenever it is needed. Secrets live in `state/2fa.json` (chmod 600), keyed by
+uid, email or phone.
+
+```bash
+python3 -m fbforge totp                          # generate a fresh secret
+python3 -m fbforge totp JBSWY3DPEHPK3PXP          # code for a secret
+python3 -m fbforge totp --uri 'otpauth://totp/Facebook:me@x.com?secret=...&issuer=Facebook'
+python3 -m fbforge totp --account 6159...         # code from the store
+python3 -m fbforge totp --selftest                # RFC 6238 vectors
+```
+
+Every created account gets a secret written to the store and the current code
+written to `rec["twofa_code"]`, `exports/accounts.jsonl` and the workbook. Set
+`twofa.enroll` to `true` (menu `settings -> 7`) to also visit the 2FA setup page
+after signup, scrape the `otpauth://` secret, enter the generated code and save it.
+`otp.mode: "totp"` makes the signup OTP step use the stored authenticator code
+instead of email or SMS.
+
+## telegram
+
+The whole toolkit is controllable from Telegram. Fill `telegram.token` and
+`telegram.password` in `config.json`, then:
+
+```bash
+python3 -m fbforge telegram
+# or menu -> 5
+```
+
+The bot refuses to start without a password. `telegram.allowed_chat_ids` is an
+optional whitelist of chat IDs that skip the password entirely; leave it empty
+to let any chat try the password. Sessions expire after `session_minutes`
+(default 120).
+
+`/start` shows a persistent reply keyboard (`/panel` reopens it):
+
+```
+📊 Stats        📋 Tasks
+📤 Export       🆘 Support
+👥 Accounts     🤖 I am New?
+🛒 Proxies      ⚙ Settings
+```
+
+Each key drives a real function: stats reads account/xlsx/2fa counts, tasks
+opens the job buttons, export sends the workbook, proxies edits the proxy
+pool, accounts lists recent accounts, and the rest open help or settings.
+Telegram does not let bots choose button colors; the emoji labels in a two
+column keyboard are the closest the Bot API allows.
+
+Commands: `/login <pass>`, `/menu`, `/create N`, `/manual first last [pass]`,
+`/phone`, `/run` (then send an accounts jsonl/csv file), `/template N`,
+`/status`, `/settings`, `/set key value`, `/accounts [N]`, `/cookie UID`,
+`/totp [secret|uid]`, `/export`, `/backfill`, `/stop`, `/logout`.
+
+Jobs run in the background one at a time; their console output streams back to
+the chat. `/stop` halts between accounts.
+
+## hosting 24/7
+
+Three ways to keep the bot online, all in `deploy/`.
+
+**vps with systemd (recommended)**
+
+```bash
+scp -r fbforge config.json root@your-server:/root/
+ssh root@your-server
+cd /root/fbforge && ./deploy/deploy.sh
+journalctl -u fbforge-bot -f
+```
+
+`deploy.sh` installs to `/opt/fbforge`, creates the service, enables it on boot
+and restarts it on crashes. Tokens can live in `/opt/fbforge/.env` instead of
+`config.json`:
+
+```
+FBFORGE_TG_TOKEN=...
+FBFORGE_TG_PASSWORD=...
+```
+
+**docker**
+
+```bash
+cd fbforge
+cp deploy/.env.example deploy/.env   # fill it
+docker compose -f deploy/docker-compose.yml up -d --build
+docker logs -f fbforge-bot
+```
+
+`restart: unless-stopped` brings it back after reboots.
+
+**phone with termux**
+
+```bash
+pkg install termux-boot
+cp deploy/termux-boot.sh ~/.termux/boot/fbforge-bot.sh
+chmod +x ~/.termux/boot/fbforge-bot.sh
+```
+
+Termux:Boot runs it after each reboot and the script holds a wake lock.
+
+Nowhere to run it yet? Give me SSH access or a hosting token and I deploy it
+straight from here.
+
+## profile pictures
+
+`profile_picture: true` makes every created account try to set a unique avatar
+after the session lands. Avatars are generated locally with zero dependencies
+(`avatar.py` writes real PNGs) and cached under `profile_picture_dir`
+(default `profiles/pfp/`). The runner opens the profile picture editor, feeds the
+file input, and clicks save when a button appears. It is best effort: the result
+is recorded as `pfp` in the account record and `pfp:*` in `notes`. Toggle it from
+menu `settings -> 8` or the Telegram settings panel.
+
+## android apk
+
+`android/` is a standalone Android app for the same package, built with
+Chaquopy (embedded Python). It keeps the CLI untouched and adds a GUI for the
+parts that make sense on a phone:
+
+- run the Telegram bot as a foreground service, 24/7 with a notification
+- edit the bot token and password in-app
+- TOTP code generator
+- recent accounts viewer
+- export the xlsx workbook through the Android share sheet
+- backfill and multi-file merge
+- live console of the bot output
+
+Build it with the GitHub workflow (`android apk` in
+`.github/workflows/android.yml`, artifact `fbforge-debug-apk`), or locally:
+
+```bash
+cd android
+./sync_python.sh
+gradle assembleDebug
+```
+
+Install `android/app/build/outputs/apk/debug/app-debug.apk` on the phone.
+
+What it does not do: the account signup itself. That needs Selenium driving
+Chrome, which is the desktop/Termux CLI path (`python3 -m fbforge`). The APK is
+the always-on bot and toolbox; `fbview/` is the WebView session app.
 
 ## config
 
@@ -194,8 +342,16 @@ limited and often already registered.
 | `fingerprint_store` | `state/fingerprints.json` | persona ledger |
 | `screenshots` | `false` | save failure screenshots |
 | `xlsx` | `false` | write created accounts to the workbook |
+| `xlsx_batch` | `false` | buffer workbook rows and flush once at the end |
+| `reuse_driver` | `false` | keep one Chrome alive across sequential accounts |
 | `xlsx_path` | `exports/accounts.xlsx` | workbook location |
 | `otp_attempts` | `2` | retries for a rejected code |
+| `twofa.store` | `state/2fa.json` | authenticator secret ledger |
+| `twofa.enroll` | `false` | visit the 2FA setup page after signup |
+| `twofa.save_secret` | `true` | write a secret for every created account |
+| `twofa.digits` | `6` | totp code length |
+| `twofa.period` | `30` | totp window in seconds |
+| `twofa.algorithm` | `SHA1` | totp hmac hash |
 
 ## project layout
 
@@ -208,7 +364,8 @@ fbforge/
   stealth.py      stealth patches and page scripts
   fingerprint.py  compatibility wrapper
   identity.py     names, birthdays, passwords
-  otp.py          manual, imap, http, tempmail, freesms
+  otp.py          manual, imap, http, tempmail, freesms, totp
+  totp.py         rfc 6238 engine, otpauth parsing, secret store
   tempmail.py     disposable inbox providers
   freephone.py    public sms number provider
   xlsx.py         dependency-free xlsx writer

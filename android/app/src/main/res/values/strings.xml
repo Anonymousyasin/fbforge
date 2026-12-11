@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- fbforge/android/app/src/main/res/values/strings.xml -->
+<resources>
+    <string name="app_name">fbforge</string>
+    <string name="bot_channel">fbforge bot</string>
+    <string name="bot_notification">telegram bot is running</string>
+    <string name="start_bot">start bot</string>
+    <string name="stop_bot">stop bot</string>
+    <string name="save_config">save config</string>
+    <string name="totp_hint">base32 2fa secret</string>
+    <string name="totp_button">generate code</string>
+    <string name="export_button">export xlsx</string>
+    <string name="backfill_button">backfill xlsx</string>
+    <string name="accounts_button">recent accounts</string>
+    <string name="merge_button">merge xlsx</string>
+    <string name="merge_hint">comma separated xlsx paths</string>
+    <string name="token_hint">telegram bot token</string>
+    <string name="password_hint">bot password</string>
+    <string name="console">console</string>
+</resources>

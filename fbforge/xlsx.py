@@ -1,4 +1,5 @@
 # fbforge/fbforge/xlsx.py
+import json
 import re
 import threading
 import zipfile
@@ -6,8 +7,9 @@ from pathlib import Path
 from xml.sax.saxutils import escape, unescape
 
 LOCK = threading.Lock()
-HEADER = ("uid", "pass", "cookies")
+HEADER = ("uid", "pass", "2fa secret", "code", "cookies")
 SHEET = "xl/worksheets/sheet1.xml"
+BUFFER = {}
 
 
 def _cell(ref, value):
@@ -32,7 +34,9 @@ def _sheet(rows):
         '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
         '<cols><col min="1" max="1" width="20" customWidth="1"/>'
         '<col min="2" max="2" width="22" customWidth="1"/>'
-        '<col min="3" max="3" width="120" customWidth="1"/></cols>'
+        '<col min="3" max="3" width="34" customWidth="1"/>'
+        '<col min="4" max="4" width="10" customWidth="1"/>'
+        '<col min="5" max="5" width="120" customWidth="1"/></cols>'
         f"<sheetData>{body}</sheetData></worksheet>"
     )
 
@@ -97,21 +101,81 @@ def read_rows(path):
     return rows
 
 
-def append_account(path, uid, password, cookie_header):
+def append_account(path, uid, password, cookie_header, twofa_secret="", code="", batch=False):
     uid = str(uid or "").strip()
     if not uid:
         return False
+    key = str(Path(path))
     with LOCK:
-        rows = read_rows(path)
-        if not rows:
-            rows = [list(HEADER)]
+        if batch:
+            rows = BUFFER.get(key)
+            if rows is None:
+                rows = read_rows(path) or [list(HEADER)]
+                BUFFER[key] = rows
+        else:
+            rows = read_rows(path)
+            if not rows:
+                rows = [list(HEADER)]
         if any((row and str(row[0]).strip() == uid) for row in rows[1:]):
             return False
-        rows.append([uid, str(password or ""), str(cookie_header or "")])
-        _write(path, rows)
+        rows.append([
+            uid,
+            str(password or ""),
+            str(twofa_secret or ""),
+            str(code or ""),
+            str(cookie_header or ""),
+        ])
+        if not batch:
+            _write(path, rows)
     return True
 
 
+def flush(path=None):
+    written = 0
+    with LOCK:
+        targets = [str(Path(path))] if path else list(BUFFER)
+        for key in targets:
+            rows = BUFFER.pop(key, None)
+            if rows:
+                _write(key, rows)
+                written += 1
+    return written
+
+
 def count(path):
-    rows = read_rows(path)
+    rows = BUFFER.get(str(Path(path))) or read_rows(path)
     return max(0, len(rows) - 1)
+
+
+def merge(target, sources, dedupe=True):
+    order = []
+    merged = []
+    seen = set()
+    used = []
+    for source in sources:
+        rows = read_rows(source)
+        if not rows:
+            continue
+        used.append(str(source))
+        header = [str(value).strip() for value in rows[0]]
+        for column in header:
+            if column and column not in order:
+                order.append(column)
+        for row in rows[1:]:
+            record = {
+                header[index]: row[index]
+                for index in range(min(len(header), len(row)))
+                if header[index]
+            }
+            key = (
+                str(record.get("uid") or record.get("email") or "").strip()
+                or json.dumps(record, sort_keys=True)
+            )
+            if dedupe and key in seen:
+                continue
+            seen.add(key)
+            merged.append(record)
+    if not order:
+        order = ["uid", "pass", "2fa secret", "code", "cookies"]
+    _write(target, [order] + [[record.get(column, "") for column in order] for record in merged])
+    return {"target": str(target), "sources": used, "rows": len(merged)}

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from .xlsx import append_account, count, read_rows
+from . import totp as totp_engine
 
 
 def _header(cookies):
@@ -57,8 +58,10 @@ def _load(path):
     return rows
 
 
-def collect(exports="exports/accounts.jsonl", results="results.jsonl", profiles="profiles"):
+def collect(exports="exports/accounts.jsonl", results="results.jsonl", profiles="profiles", twofa="state/2fa.json"):
     found = {}
+    store = totp_engine.SecretStore(twofa)
+    secrets = store.load()
     for record in _load(exports) + _load(results):
         cookies = _cookies(record)
         uid = str(record.get("uid") or _uid(cookies) or "").strip()
@@ -78,7 +81,16 @@ def collect(exports="exports/accounts.jsonl", results="results.jsonl", profiles=
         header = record.get("cookie_header") or _header(cookies)
         if not header or "c_user=" not in header:
             header = _header(cookies)
-        found.setdefault(uid, {"uid": uid, "password": password, "header": header})
+        secret = record.get("twofa_secret") or ""
+        if not secret:
+            entry = secrets.get(uid) or {}
+            if not entry:
+                for candidate in secrets.values():
+                    if isinstance(candidate, dict) and str(candidate.get("uid") or "") == uid:
+                        entry = candidate
+                        break
+            secret = entry.get("secret") or ""
+        found.setdefault(uid, {"uid": uid, "password": password, "header": header, "secret": secret})
     for path in glob.glob(str(Path(profiles) / "*.cookies.json")):
         try:
             cookies = json.load(open(path, encoding="utf-8"))
@@ -92,7 +104,8 @@ def collect(exports="exports/accounts.jsonl", results="results.jsonl", profiles=
             if not found[uid]["header"]:
                 found[uid]["header"] = header
             continue
-        found[uid] = {"uid": uid, "password": "", "header": header}
+        entry = secrets.get(uid) or {}
+        found[uid] = {"uid": uid, "password": "", "header": header, "secret": entry.get("secret") or ""}
     return found
 
 
@@ -105,7 +118,8 @@ def run(target="exports/accounts.xlsx", **paths):
         if uid in existing:
             skipped += 1
             continue
-        if append_account(target, uid, item["password"], item["header"]):
+        code = totp_engine.totp(item["secret"]) if totp_engine.is_secret(item.get("secret")) else ""
+        if append_account(target, uid, item["password"], item["header"], item.get("secret", ""), code):
             existing.add(uid)
             added += 1
     return {"target": target, "found": len(found), "added": added, "skipped": skipped, "rows": count(target)}

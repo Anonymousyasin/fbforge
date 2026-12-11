@@ -41,7 +41,28 @@
     },
     "freesms": {
       "timeout": 300
+    },
+    "totp": {
+      "store": "state/2fa.json",
+      "digits": 6,
+      "period": 30,
+      "algorithm": "SHA1"
     }
+  },
+  "twofa": {
+    "store": "state/2fa.json",
+    "save_secret": true,
+    "enroll": false,
+    "issuer": "Facebook",
+    "digits": 6,
+    "period": 30,
+    "algorithm": "SHA1"
+  },
+  "telegram": {
+    "token": "",
+    "password": "",
+    "allowed_chat_ids": [],
+    "session_minutes": 120
   },
   "captcha": {
     "api_key": "",
@@ -54,5 +75,9 @@
   "screenshots": false,
   "otp_attempts": 2,
   "xlsx": false,
-  "xlsx_path": "exports/accounts.xlsx"
+  "xlsx_batch": false,
+  "reuse_driver": false,
+  "xlsx_path": "exports/accounts.xlsx",
+  "profile_picture": false,
+  "profile_picture_dir": "profiles/pfp"
 }

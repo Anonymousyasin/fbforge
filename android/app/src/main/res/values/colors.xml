@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- fbforge/android/app/src/main/res/values/colors.xml -->
+<resources>
+    <color name="paper">#F2EBDD</color>
+    <color name="ink">#241F1A</color>
+    <color name="clay">#A34A2A</color>
+    <color name="moss">#4E5B3F</color>
+    <color name="line">#D8CDB8</color>
+    <color name="bone">#FBF6EC</color>
+    <color name="muted">#7A6E5D</color>
+</resources>
