@@ -30,16 +30,20 @@ if ! command -v python3 >/dev/null 2>&1; then
 fi
 
 if command -v pkg >/dev/null 2>&1; then
-  say "termux detected, installing chromium + chromedriver (x11)"
-  ARCH="$(uname -m)"
-  case "$ARCH" in
-    aarch64|x86_64) ;;
-    *) warn "this termux is $ARCH (32-bit); chromium is 64-bit only — use 64-bit termux for fbforge" ;;
-  esac
-  pkg install -y x11-repo >/dev/null 2>&1 || warn "x11-repo install failed; run: pkg install x11-repo"
-  pkg update -y >/dev/null 2>&1 || true
-  pkg install -y chromium >/dev/null 2>&1 || \
-    warn "chromium install failed; run: pkg install x11-repo chromium"
+  if ! command -v chromium-browser >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1; then
+    say "termux detected, installing chromium + chromedriver (x11)"
+    ARCH="$(uname -m)"
+    case "$ARCH" in
+      aarch64|x86_64) ;;
+      *) warn "this termux is $ARCH (32-bit); chromium is 64-bit only — use 64-bit termux for fbforge" ;;
+    esac
+    pkg install -y x11-repo >/dev/null 2>&1 || warn "x11-repo install failed; run: pkg install x11-repo"
+    pkg update -y >/dev/null 2>&1 || true
+    pkg install -y chromium >/dev/null 2>&1 || \
+      warn "chromium install failed; run: pkg install x11-repo chromium"
+  else
+    say "browser already installed"
+  fi
 elif command -v apt-get >/dev/null 2>&1; then
   say "debian detected, installing chromium and driver (best effort)"
   SUDO=""
