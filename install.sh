@@ -29,20 +29,59 @@ if ! command -v python3 >/dev/null 2>&1; then
   warn "python3 is required but was not found"
 fi
 
+browser_works() {
+  # a wrapper script can exist while the real chromium is missing, so run it
+  for name in chromium-browser chromium google-chrome google-chrome-stable; do
+    if command -v "$name" >/dev/null 2>&1; then
+      if "$name" --version >/dev/null 2>&1; then
+        return 0
+      fi
+    fi
+  done
+  return 1
+}
+
+driver_works() {
+  command -v chromedriver >/dev/null 2>&1 && chromedriver --version >/dev/null 2>&1
+}
+
 if command -v pkg >/dev/null 2>&1; then
-  if ! command -v chromium-browser >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1; then
+  ARCH="$(uname -m)"
+  case "$ARCH" in
+    aarch64|x86_64) ;;
+    *) warn "this termux is $ARCH (32-bit); chromium is 64-bit only — use 64-bit termux for fbforge" ;;
+  esac
+  if ! browser_works || ! driver_works; then
     say "termux detected, installing chromium + chromedriver (x11)"
-    ARCH="$(uname -m)"
-    case "$ARCH" in
-      aarch64|x86_64) ;;
-      *) warn "this termux is $ARCH (32-bit); chromium is 64-bit only — use 64-bit termux for fbforge" ;;
-    esac
-    pkg install -y x11-repo >/dev/null 2>&1 || warn "x11-repo install failed; run: pkg install x11-repo"
-    pkg update -y >/dev/null 2>&1 || true
-    pkg install -y chromium >/dev/null 2>&1 || \
+    if ! pkg install -y x11-repo; then
+      warn "x11-repo install failed; run: pkg install x11-repo"
+    fi
+    pkg update -y || true
+    if ! pkg install -y chromium; then
       warn "chromium install failed; run: pkg install x11-repo chromium"
+    fi
   else
     say "browser already installed"
+  fi
+  if ! browser_works; then
+    warn "chromium is not runnable yet"
+    for name in chromium-browser chromium; do
+      if command -v "$name" >/dev/null 2>&1; then
+        warn "diagnostic: $name --version"
+        "$name" --version 2>&1 | sed 's/^/[fbforge]   /' || true
+        break
+      fi
+    done
+    warn "fix: pkg update && pkg install x11-repo chromium"
+    warn "if the package is missing from the mirror: termux-change-repo, then retry"
+  fi
+  if ! driver_works; then
+    warn "chromedriver is not runnable yet"
+    if command -v chromedriver >/dev/null 2>&1; then
+      warn "diagnostic: chromedriver --version"
+      chromedriver --version 2>&1 | sed 's/^/[fbforge]   /' || true
+    fi
+    warn "fix: pkg install x11-repo chromium   (driver ships inside the chromium package)"
   fi
 elif command -v apt-get >/dev/null 2>&1; then
   say "debian detected, installing chromium and driver (best effort)"
@@ -69,7 +108,6 @@ if ! command -v chromedriver >/dev/null 2>&1; then
     warn "chromedriver not found; run: pkg install x11-repo chromium"
   fi
 fi
-
 if [ -n "$LOCAL_DIR" ] && [ -f "$LOCAL_DIR/fbforge/__init__.py" ]; then
   TARGET="$LOCAL_DIR"
   say "installing from $TARGET"
@@ -109,11 +147,13 @@ if os.path.exists(path):
         browser = ""
         for name in ("chromium-browser", "chromium", "google-chrome", "google-chrome-stable"):
             found = shutil.which(name)
-            if found:
+            if found and os.access(found, os.X_OK):
                 browser = found
                 break
         lib_driver = os.path.join(prefix, "lib/chromium/chromedriver")
         driver = shutil.which("chromedriver") or (lib_driver if os.path.exists(lib_driver) else "")
+        if driver and not os.access(driver, os.X_OK):
+            driver = ""
         changed = False
         current_browser = str(cfg.get("chrome_binary") or "")
         if browser and (not current_browser or not os.path.exists(current_browser)):
@@ -127,10 +167,22 @@ if os.path.exists(path):
             with open(path, "w") as handle:
                 json.dump(cfg, handle, indent=2)
             print("[fbforge] config wired: %s + %s" % (browser, driver))
+        elif not browser or not driver:
+            print("[fbforge] config left untouched: browser or driver missing")
 PY
 
 mkdir -p state profiles exports
 python3 -m compileall -q fbforge || warn "compile check reported issues"
 
-say "ready"
+if command -v pkg >/dev/null 2>&1; then
+  if browser_works && driver_works; then
+    say "ready"
+  else
+    warn "fbforge is installed, but the browser/driver are not working yet"
+    warn "run the fix above, then: cd $TARGET && python3 -m fbforge"
+    exit 1
+  fi
+else
+  say "ready"
+fi
 say "run: cd $TARGET && python3 -m fbforge"

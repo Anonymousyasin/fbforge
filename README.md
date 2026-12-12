@@ -60,6 +60,28 @@ Set explicit paths if auto-detection misses them:
 }
 ```
 
+### if chromedriver exits with status 1
+
+That means the driver crashed on startup, almost always because the chromium
+package is missing or half-installed. Check both binaries yourself:
+
+```bash
+chromium --version
+chromedriver --version
+```
+
+If either fails:
+
+```bash
+pkg update
+pkg install -y x11-repo
+pkg install -y chromium
+```
+
+`chromium` ships the browser and `chromedriver` together. If the package is not
+found in the mirror, run `termux-change-repo`, pick a working mirror, and retry.
+32-bit Termux (`arm`, `i686`) cannot install chromium at all.
+
 ## menu
 
 ```bash
