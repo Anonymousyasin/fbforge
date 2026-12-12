@@ -321,6 +321,25 @@ def _first(driver, selectors, timeout=12):
     raise TimeoutException(f"missing fields: {selectors}")
 
 
+def _page_diag(driver, limit=180):
+    try:
+        url = driver.current_url
+    except WebDriverException:
+        url = "?"
+    try:
+        title = driver.title
+    except WebDriverException:
+        title = "?"
+    try:
+        body = driver.execute_script(
+            "return (document.body && document.body.innerText || '').slice(0, 400);"
+        ) or ""
+    except WebDriverException:
+        body = ""
+    body = re.sub(r"\s+", " ", body).strip()
+    return f"url={url} title={title!r} body={body[:limit]!r}"
+
+
 def dismiss_consent(driver):
     for selector in (
         'button[data-cookiebanner="accept_button"]',
@@ -371,41 +390,80 @@ def _pick_option(driver, labels, candidates, combo_timeout=2.4, option_timeout=1
     return False
 
 
+def _set_birthday_date(driver, profile):
+    iso = f"{profile.year}-{int(profile.month):02d}-{int(profile.day):02d}"
+    try:
+        elements = driver.find_elements(
+            By.CSS_SELECTOR,
+            'input[type="date"], input[autocomplete="bday"], input[name="birthday"]',
+        )
+    except WebDriverException:
+        return False
+    element = _visible(elements)
+    if element is None:
+        return False
+    try:
+        driver.execute_script("arguments[0].scrollIntoView({block:'center'});", element)
+    except WebDriverException:
+        pass
+    try:
+        if driver.execute_script(SET_VALUE_JS, element, iso):
+            return True
+    except WebDriverException:
+        pass
+    try:
+        element.send_keys(iso)
+        return True
+    except WebDriverException:
+        return False
+
+
+def _combo_for(driver, needle):
+    try:
+        combos = driver.find_elements(By.CSS_SELECTOR, 'div[role="combobox"]')
+    except WebDriverException:
+        return False
+    needle = needle.lower()
+    for element in combos:
+        try:
+            if needle in (element.get_attribute("aria-label") or "").lower():
+                return True
+        except WebDriverException:
+            continue
+    return False
+
+
 def _select_dob(driver, profile):
     month_name = MONTHS[int(profile.month) - 1]
     gender = "Female" if profile.sex == "1" else "Male"
-    has_combo = bool(driver.find_elements(By.CSS_SELECTOR, 'div[role="combobox"]'))
-    if has_combo:
-        _pick_option(driver, ["Month", "month"], [month_name, month_name[:3]])
-        _pick_option(driver, ["Day", "day"], [str(int(profile.day)), f"{int(profile.day):02d}"])
+    day = str(int(profile.day))
+    picked = False
+    if _combo_for(driver, "month"):
+        picked = bool(
+            _pick_option(driver, ["Month", "month"], [month_name, month_name[:3]])
+        )
+        _pick_option(driver, ["Day", "day"], [day, f"{int(profile.day):02d}"])
         _pick_option(driver, ["Year", "year"], [profile.year])
-        if not _pick_option(driver, ["Gender", "gender"], [gender]):
-            try:
-                driver.execute_script(CLICK_SEX_JS, profile.sex)
-            except WebDriverException:
-                pass
-        return
-    res = {}
-    try:
-        res = driver.execute_script(
-            SET_SELECT_JS,
-            {"month": profile.month, "day": profile.day, "year": profile.year},
-        ) or {}
-    except WebDriverException:
+    elif _set_birthday_date(driver, profile):
+        picked = True
+    if not picked:
         res = {}
-    if not (res.get("month") and res.get("day") and res.get("year")):
-        _pick_option(driver, ["Month", "month"], [month_name, month_name[:3]])
-        _pick_option(driver, ["Day", "day"], [str(int(profile.day)), f"{int(profile.day):02d}"])
-        _pick_option(driver, ["Year", "year"], [profile.year])
-        if not _pick_option(driver, ["Gender", "gender"], [gender]):
-            try:
-                driver.execute_script(CLICK_SEX_JS, profile.sex)
-            except WebDriverException:
-                pass
-    try:
-        driver.execute_script(CLICK_SEX_JS, profile.sex)
-    except WebDriverException:
-        pass
+        try:
+            res = driver.execute_script(
+                SET_SELECT_JS,
+                {"month": profile.month, "day": profile.day, "year": profile.year},
+            ) or {}
+        except WebDriverException:
+            res = {}
+        if not (res.get("month") and res.get("day") and res.get("year")):
+            _pick_option(driver, ["Month", "month"], [month_name, month_name[:3]])
+            _pick_option(driver, ["Day", "day"], [day, f"{int(profile.day):02d}"])
+            _pick_option(driver, ["Year", "year"], [profile.year])
+    if not _pick_option(driver, ["Gender", "gender"], [gender]):
+        try:
+            driver.execute_script(CLICK_SEX_JS, profile.sex)
+        except WebDriverException:
+            pass
 
 
 def _legacy_fill(driver, profile, sel, timeout):
@@ -1031,21 +1089,29 @@ def create_account(account, cfg, otp, sink, sink_lock, shared_driver=None):
                 rec.setdefault("notes", []).append(f"{entry}:nav_failed")
                 print(f"[{entry}] nav_failed", flush=True)
                 continue
+            dismiss_consent(driver)
             try:
-                _first(
-                    driver,
-                    ['input[name="firstname"], input[autocomplete="given-name"]'],
-                    form_timeout,
-                )
+                _first(driver, [sel["first"]], form_timeout)
             except TimeoutException:
                 rec.setdefault("notes", []).append(f"{entry}:fields_timeout")
-                print(f"[{entry}] fields_timeout", flush=True)
+                print(f"[{entry}] fields_timeout · {_page_diag(driver)}", flush=True)
                 state = await_state(driver, cfg, 6)
                 if state in ("captcha", "checkpoint", "code"):
                     break
-                state = "pending"
-                continue
-            dismiss_consent(driver)
+                try:
+                    dismiss_consent(driver)
+                    driver.refresh()
+                    _first(driver, [sel["first"]], max(10.0, form_timeout * 0.8))
+                    rec.setdefault("notes", []).append(f"{entry}:fields_retry")
+                    print(f"[{entry}] fields recovered after reload", flush=True)
+                except (TimeoutException, WebDriverException):
+                    rec.setdefault("notes", []).append(f"{entry}:fields_timeout_retry")
+                    print(
+                        f"[{entry}] fields_timeout_retry · {_page_diag(driver)}",
+                        flush=True,
+                    )
+                    state = "pending"
+                    continue
             try:
                 fill_form(driver, profile, sel, form_timeout)
             except Exception as exc:
@@ -1194,16 +1260,16 @@ def run_all(accounts, cfg):
 SEL = {
     "www": {
         "url": "https://www.facebook.com/r.php?locale=en_US",
-        "first": 'input[name="firstname"]',
-        "last": 'input[name="lastname"]',
-        "email": 'input[name="reg_email__"]',
-        "email2": 'input[name="reg_email_confirmation__"]',
-        "password": 'input[name="reg_passwd__"]',
+        "first": 'input[autocomplete="given-name"], input[name="firstname"], input[aria-label="First name"]',
+        "last": 'input[autocomplete="family-name"], input[name="lastname"], input[aria-label="Last name"]',
+        "email": 'input[autocomplete="email"], input[name="reg_email__"], input[aria-label*="Mobile number or email"]',
+        "email2": 'input[name="reg_email_confirmation__"], input[autocomplete="email"][aria-label*="Confirm"]',
+        "password": 'input[autocomplete="new-password"], input[name="reg_passwd__"], input[type="password"]',
         "month": 'select[name="birthday_month"]',
         "day": 'select[name="birthday_day"]',
         "year": 'select[name="birthday_year"]',
         "sex": 'input[name="sex"][value="{sex}"]',
-        "submit": 'button[name="websubmit"]',
+        "submit": 'button[name="websubmit"], button[type="submit"]',
         "code_submit": 'button[name="confirm"], button[type="submit"]',
     },
     "mbasic": {

@@ -275,7 +275,7 @@ def fast_settings(cfg):
     cfg["page_load_timeout"] = min(int(cfg.get("page_load_timeout", 30)), 12)
     cfg["poll_interval"] = min(float(cfg.get("poll_interval", 0.12)), 0.05)
     cfg["state_timeout"] = max(int(cfg.get("state_timeout", 25)), 30)
-    cfg["form_timeout"] = min(int(cfg.get("form_timeout", 12)), 10)
+    cfg["form_timeout"] = max(20, int(cfg.get("form_timeout", 12)))
     cfg["otp_attempts"] = 1
 
 
