@@ -5,6 +5,7 @@ REPO="Anonymousyasin/fbforge"
 BRANCH="main"
 TARGET="${FBFORGE_HOME:-$HOME/.fbforge}"
 LOCAL_DIR=""
+PREFIX="${PREFIX:-/usr}"
 
 if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
   LOCAL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -29,9 +30,16 @@ if ! command -v python3 >/dev/null 2>&1; then
 fi
 
 if command -v pkg >/dev/null 2>&1; then
-  say "termux detected, installing chromium (best effort)"
-  pkg install -y chromium >/dev/null 2>&1 || warn "chromium package failed; install it manually"
-  pkg install -y chromium-chromedriver >/dev/null 2>&1 || warn "chromium-chromedriver unavailable, using bundled driver if present"
+  say "termux detected, installing chromium + chromedriver (x11)"
+  ARCH="$(uname -m)"
+  case "$ARCH" in
+    aarch64|x86_64) ;;
+    *) warn "this termux is $ARCH (32-bit); chromium is 64-bit only — use 64-bit termux for fbforge" ;;
+  esac
+  pkg install -y x11-repo >/dev/null 2>&1 || warn "x11-repo install failed; run: pkg install x11-repo"
+  pkg update -y >/dev/null 2>&1 || true
+  pkg install -y chromium >/dev/null 2>&1 || \
+    warn "chromium install failed; run: pkg install x11-repo chromium"
 elif command -v apt-get >/dev/null 2>&1; then
   say "debian detected, installing chromium and driver (best effort)"
   SUDO=""
@@ -51,7 +59,11 @@ for name in chromium chromium-browser google-chrome google-chrome-stable; do
   fi
 done
 if ! command -v chromedriver >/dev/null 2>&1; then
-  warn "chromedriver not on PATH, set it in config.json"
+  if [ -x "$PREFIX/lib/chromium/chromedriver" ]; then
+    say "driver: $PREFIX/lib/chromium/chromedriver"
+  else
+    warn "chromedriver not found; run: pkg install x11-repo chromium"
+  fi
 fi
 
 if [ -n "$LOCAL_DIR" ] && [ -f "$LOCAL_DIR/fbforge/__init__.py" ]; then
@@ -79,6 +91,37 @@ if [ ! -f config.json ] && [ -f config.example.json ]; then
   cp config.example.json config.json
   say "created config.json"
 fi
+
+python3 - <<'PY' || true
+import json, os, shutil
+path = "config.json"
+if os.path.exists(path):
+    try:
+        cfg = json.load(open(path))
+    except Exception:
+        cfg = None
+    if isinstance(cfg, dict):
+        prefix = os.environ.get("PREFIX", "/data/data/com.termux/files/usr")
+        browser = ""
+        for name in ("chromium-browser", "chromium", "google-chrome", "google-chrome-stable"):
+            found = shutil.which(name)
+            if found:
+                browser = found
+                break
+        lib_driver = os.path.join(prefix, "lib/chromium/chromedriver")
+        driver = shutil.which("chromedriver") or (lib_driver if os.path.exists(lib_driver) else "")
+        changed = False
+        if browser and not cfg.get("chrome_binary"):
+            cfg["chrome_binary"] = browser
+            changed = True
+        if driver and not cfg.get("chromedriver"):
+            cfg["chromedriver"] = driver
+            changed = True
+        if changed:
+            with open(path, "w") as handle:
+                json.dump(cfg, handle, indent=2)
+            print("[fbforge] config wired: %s + %s" % (browser, driver))
+PY
 
 mkdir -p state profiles exports
 python3 -m compileall -q fbforge || warn "compile check reported issues"

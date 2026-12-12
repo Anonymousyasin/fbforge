@@ -21,6 +21,10 @@ one line:
 curl -fsSL https://raw.githubusercontent.com/Anonymousyasin/fbforge/main/install.sh | bash
 ```
 
+fbforge needs 64-bit Termux (`aarch64` or `x86_64`) because Termux's chromium
+package is 64-bit. The installer enables `x11-repo`, installs `chromium` (which
+ships `chromedriver`), and wires both paths into `config.json`.
+
 Then:
 
 ```bash
@@ -40,8 +44,8 @@ python3 -m fbforge
 Install a browser and driver if the script did not:
 
 ```bash
-# Termux
-pkg install -y python chromium chromium-chromedriver
+# Termux (64-bit only)
+pkg install -y python x11-repo chromium
 
 # Debian / Ubuntu
 sudo apt install -y chromium chromium-driver python3-pip
