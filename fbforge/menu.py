@@ -209,6 +209,7 @@ def quick_create(cfg, target, stop_event=None, password=""):
     cap = max(target * 3, target + 10)
     driver = None
     misses = 0
+    inbox_misses = 0
     while made_total < target and attempt_total < cap:
         if stop_event is not None and stop_event.is_set():
             print(f"  {paint('stopped', Palette.CLAY)}")
@@ -216,8 +217,17 @@ def quick_create(cfg, target, stop_event=None, password=""):
         attempt_total += 1
         try:
             box = tempmail.create("auto")
+            inbox_misses = 0
         except Exception as exc:
-            print(f"  {paint('inbox failed', Palette.CLAY)} {paint(type(exc).__name__, Palette.MUTED)}")
+            inbox_misses += 1
+            print(f"  {paint('inbox failed', Palette.CLAY)} {paint(str(exc)[:200], Palette.MUTED)}")
+            wait = min(30, 2 * inbox_misses)
+            if made_total < target and attempt_total < cap:
+                print(f"  {paint('retry', Palette.MUTED)} in {wait}s")
+                if stop_event is not None:
+                    stop_event.wait(wait)
+                else:
+                    time.sleep(wait)
             continue
         account = {
             "email": box["email"],

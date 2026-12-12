@@ -24,12 +24,16 @@ def _request(url, data=None, headers=None, timeout=15, method=None):
         hdrs.setdefault("Content-Type", "application/json")
         body = json.dumps(data).encode()
     req = urllib.request.Request(url, data=body, headers=hdrs, method=method or ("POST" if body else "GET"))
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        raw = resp.read()
-        try:
-            return json.loads(raw)
-        except Exception:
-            return raw.decode("utf-8", "ignore")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read()
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "ignore")[:200].strip()
+        raise RuntimeError(f"HTTP {exc.code} from {urllib.parse.urlsplit(url).netloc}: {detail}") from exc
+    try:
+        return json.loads(raw)
+    except Exception:
+        return raw.decode("utf-8", "ignore")
 
 
 def _slug(n=12):
@@ -216,8 +220,8 @@ def create(provider="auto"):
             box["provider"] = item.name
             return box
         except Exception as exc:
-            errors.append(f"{item.name}: {type(exc).__name__}")
-    raise RuntimeError("no tempmail provider available (" + ", ".join(errors) + ")")
+            errors.append(f"{item.name}: {type(exc).__name__}: {str(exc)[:120]}")
+    raise RuntimeError("no tempmail provider available (" + " | ".join(errors) + ")")
 
 
 def read_code(box, timeout=240, sender=DEFAULT_SENDER):
