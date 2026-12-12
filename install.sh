@@ -115,10 +115,12 @@ if os.path.exists(path):
         lib_driver = os.path.join(prefix, "lib/chromium/chromedriver")
         driver = shutil.which("chromedriver") or (lib_driver if os.path.exists(lib_driver) else "")
         changed = False
-        if browser and not cfg.get("chrome_binary"):
+        current_browser = str(cfg.get("chrome_binary") or "")
+        if browser and (not current_browser or not os.path.exists(current_browser)):
             cfg["chrome_binary"] = browser
             changed = True
-        if driver and not cfg.get("chromedriver"):
+        current_driver = str(cfg.get("chromedriver") or "")
+        if driver and (not current_driver or not os.path.exists(current_driver)):
             cfg["chromedriver"] = driver
             changed = True
         if changed:
