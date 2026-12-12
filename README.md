@@ -74,13 +74,16 @@ If either fails:
 
 ```bash
 pkg update
-pkg install -y x11-repo
-pkg install -y chromium
+pkg upgrade -y
+dpkg --configure -a
+pkg install -y x11-repo chromium
 ```
 
-`chromium` ships the browser and `chromedriver` together. If the package is not
-found in the mirror, run `termux-change-repo`, pick a working mirror, and retry.
-32-bit Termux (`arm`, `i686`) cannot install chromium at all.
+A half-upgraded Termux (stale `libplacebo`/`ffmpeg`) leaves chromium unconfigured,
+so `pkg upgrade` first is what actually fixes it. `chromium` ships the browser and
+`chromedriver` together. If the package is not found in the mirror, run
+`termux-change-repo`, pick a working mirror, and retry. 32-bit Termux (`arm`,
+`i686`) cannot install chromium at all.
 
 ## menu
 

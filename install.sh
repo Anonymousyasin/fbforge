@@ -72,7 +72,8 @@ if command -v pkg >/dev/null 2>&1; then
         break
       fi
     done
-    warn "fix: pkg update && pkg install x11-repo chromium"
+    warn "fix: pkg update && pkg upgrade -y && pkg install x11-repo chromium"
+    warn "if dpkg reports unconfigured packages: pkg upgrade -y && dpkg --configure -a"
     warn "if the package is missing from the mirror: termux-change-repo, then retry"
   fi
   if ! driver_works; then
